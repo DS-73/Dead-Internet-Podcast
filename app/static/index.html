@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101113">
+  <title>Dead Internet Podcast</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/studio.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><path d="M4 20v8m8-16v24M20 5v38m8-30v22m8-26v30m8-20v10"/></svg>
+    <h1>Dead Internet <span>Podcast</span></h1>
+    <div id="status" role="status">Off air</div>
+  </header>
+  <form>
+    <label for="topic">Discussion topic</label>
+    <div class="controls">
+      <input id="topic" placeholder="What should the hosts talk about?" maxlength="300" required pattern=".*\S.*" autocomplete="off">
+      <button id="start"><svg viewBox="0 0 20 20"><path d="M4 3Q4 1 6 2L18 9Q20 10 18 11L6 18Q4 19 4 17Z"/></svg>Start</button>
+      <button id="pause" type="button" disabled><svg viewBox="0 0 20 20"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg><span>Pause</span></button>
+      <button id="stop" type="button" disabled><svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="2"/></svg>Stop</button>
+    </div>
+  </form>
+  <section aria-label="Podcast studio">
+    <div class="stage">
+      <figure id="A"><img src="/static/ava.svg" alt="Ivory robot with orange headphones"><figcaption>Host A</figcaption></figure>
+      <div id="wave" aria-hidden="true"></div>
+      <figure id="B"><img src="/static/ben.svg" alt="Graphite robot with teal headphones"><figcaption>Host B</figcaption></figure>
+    </div>
+    <div class="captions">
+      <div class="ruler"><span id="speaker">Live captions</span></div>
+      <p id="caption" aria-live="off">Enter a topic and press Start to begin.</p>
+    </div>
+    <footer><span id="count">Turn 00 / 10</span><div id="meter"></div><span id="time">00:00</span></footer>
+  </section>
+</main>
+</body>
+</html>

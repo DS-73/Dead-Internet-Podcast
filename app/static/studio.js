@@ -1,0 +1,240 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const form = document.querySelector("form");
+const audio = new Audio();
+const two = n => String(n).padStart(2, "0");
+let session = null;
+
+for (const height of [9,20,13,32,55,22,46,76,38,100,61,31,75,44,57,18,36,22,9]) {
+  const bar = $("wave").appendChild(document.createElement("i"));
+  bar.style.setProperty("--height", height + "%");
+  bar.style.setProperty("--delay", -height / 70 + "s");
+}
+for (let i = 0; i < 10; i++) $("meter").appendChild(document.createElement("i"));
+
+function status(label, state = "") {
+  $("status").textContent = label;
+  $("status").dataset.state = state;
+}
+function controls() {
+  $("topic").readOnly = !!session;
+  $("start").disabled = !!session;
+  $("pause").disabled = $("stop").disabled = !session;
+  $("pause").querySelector("span").textContent = session?.paused ? "Resume" : "Pause";
+  $("pause").querySelector("path").setAttribute("d", session?.paused
+    ? "M4 2L18 10L4 18Z" : "M4 3h4v14H4zm8 0h4v14h-4z");
+}
+function progress(n) {
+  $("count").textContent = "Turn " + two(n) + " / 10";
+  [...$("meter").children].forEach((bar, i) => bar.classList.toggle("done", i < n));
+}
+function halo(host) {
+  for (const id of ["A", "B"]) $(id).classList.toggle("talking", id === host);
+}
+function finish(label, message, error = false) {
+  const old = session;
+  session = null;
+  old?.controller.abort();
+  clearInterval(old?.timer);
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  halo();
+  controls();
+  status(label, error ? "error" : "");
+  if (message) {
+    document.documentElement.style.removeProperty("--active");
+    $("speaker").textContent = error ? "Studio message" : "Live captions";
+    $("caption").className = "";
+    $("caption").textContent = message;
+  }
+}
+function waiting(s) {
+  if (s.paused || s.current) return;
+  const seconds = Math.ceil((s.retryAt - performance.now()) / 1000);
+  const label = seconds > 0 ? "Retry in " + seconds + "s" : s.index ? "Waiting" : "Loading";
+  if ($("speaker").textContent === label && $("status").textContent === label) return;
+  status(label, "busy");
+  $("speaker").textContent = label;
+  $("caption").className = "";
+  $("caption").textContent = seconds > 0 ? "The hosts are busy. Retrying automatically."
+    : s.index ? "Preparing Host " + (s.index % 2 ? "B" : "A") + "’s reply…" : "Getting the hosts ready…";
+}
+function delay(s, ms) {
+  return new Promise(resolve => {
+    const signal = s.controller.signal;
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, {once:true});
+  });
+}
+async function prepare(s) {
+  const body = JSON.stringify({topic:s.topic, history:s.history});
+  let budget = 180, retries = 0, rewrite = false;
+  try {
+    while (session === s) {
+      const response = await fetch("/api/turn", {
+        method:"POST", headers:{"Content-Type":"application/json"}, body,
+        signal:s.controller.signal
+      });
+      const data = await response.json().catch(() => null);
+      if (session !== s) return;
+      if (response.status === 429 && retries < 5) {
+        const seconds = Math.max(Number(response.headers.get("Retry-After") || 15), 2 ** retries);
+        if (seconds <= budget) {
+          budget -= seconds;
+          retries++;
+          s.retryAt = performance.now() + seconds * 1000;
+          await delay(s, seconds * 1000);
+          continue;
+        }
+      }
+      if (response.status === 502 && !rewrite) {
+        rewrite = true;
+        continue;
+      }
+      if (!response.ok || !data?.signature || !data.text ||
+          data.host !== "AB"[s.history.length % 2]) {
+        s.error = typeof data?.detail === "string" ? data.detail : "Couldn’t prepare the conversation. Please try again.";
+      } else {
+        s.next = data;
+      }
+      advance(s);
+      return;
+    }
+  } catch {
+    if (session === s) {
+      s.error = "Connection lost. Check your network and try again.";
+      advance(s);
+    }
+  }
+}
+function advance(s) {
+  if (s.current || s.paused || s !== session) return;
+  if (s.error) return finish("Error", s.error, true);
+  if (s.index === 10) return finish("Complete");
+  if (!s.next) return waiting(s);
+  const turn = s.current = s.next;
+  s.next = null;
+  const {host, text, signature} = turn;
+  s.history.push({host, text, signature});
+  progress(++s.index);
+  document.documentElement.style.setProperty("--active", host === "A" ? "var(--orange)" : "var(--teal)");
+  $("speaker").textContent = "Host " + host;
+  $("caption").className = "spoken";
+  $("caption").textContent = "";
+  s.shown = 0;
+  s.readMs = 0;
+  s.last = performance.now();
+  if (turn.audio_base64) {
+    audio.src = "data:audio/mpeg;base64," + turn.audio_base64;
+    play(s);
+  } else textOnly(s);
+  if (s.index < 10) prepare(s);
+}
+function textOnly(s) {
+  halo();
+  s.readMs = Math.max(3500, s.current.text.split(/\s+/).length * 340);
+  $("caption").textContent = s.current.text;
+  if (!s.paused) status("Text only");
+}
+function play(s) {
+  const turn = s.current;
+  status("Buffering", "busy");
+  audio.play().catch(error => {
+    if (s !== session || turn !== s.current || s.paused || error.name === "AbortError") return;
+    if (error.name === "NotAllowedError") {
+      s.paused = true;
+      controls();
+      status("Tap Resume", "busy");
+    } else if (!s.readMs) textOnly(s);
+  });
+}
+function ended(s) {
+  halo();
+  s.current = null;
+  advance(s);
+}
+audio.onplaying = () => {
+  if (!session?.current || session.paused || session.readMs) return;
+  halo(session.current.host);
+  status("On air", "playing");
+};
+audio.onwaiting = () => {
+  halo();
+  if (session?.current && !session.paused && !session.readMs) status("Buffering", "busy");
+};
+audio.onpause = () => { if (audio.paused) halo(); };
+audio.onended = () => {
+  if (session?.current && audio.ended && !session.readMs) ended(session);
+};
+audio.onerror = () => {
+  if (session?.current && audio.error && !session.readMs) textOnly(session);
+};
+function tick(s) {
+  if (s !== session) return;
+  const now = performance.now(), delta = now - s.last;
+  s.last = now;
+  if (s.paused) return;
+  if (!s.current) return waiting(s);
+  if (!s.readMs && audio.paused) return;
+  s.elapsed += delta;
+  $("time").textContent = two(Math.floor(s.elapsed / 60000)) + ":" + two(Math.floor(s.elapsed / 1000) % 60);
+  if (s.readMs) {
+    s.readMs -= delta;
+    if (s.readMs <= 0) ended(s);
+    return;
+  }
+  const words = s.current.word_timings || [];
+  const ms = audio.currentTime * 1000;
+  let n = s.shown;
+  while (n < words.length && words[n].start_ms <= ms) n++;
+  if (!words.length) {
+    if (!s.shown) $("caption").textContent = s.current.text;
+    s.shown = 1;
+    return;
+  }
+  if (n === s.shown) return;
+  s.shown = n;
+  const tokens = s.current.text.split(/\s+/);
+  // Keep original punctuation when the speech service uses the same word boundaries.
+  const pageSize = window.innerWidth <= 520 ? 10 : 16;
+  let first = Math.floor((n - 1) / pageSize) * pageSize;
+  if (words.length - first < 4) first = Math.max(0, first - 4);
+  $("caption").textContent = tokens.length === words.length
+    ? tokens.slice(first, n).join(" ")
+    : words.slice(first, n).map(w => w.word).join(" ");
+}
+form.onsubmit = event => {
+  event.preventDefault();
+  if (session || !$("topic").value.trim()) return;
+  session = {controller:new AbortController(), topic:$("topic").value.trim(), history:[],
+    index:0, elapsed:0, last:performance.now(), retryAt:0};
+  const s = session;
+  progress(0);
+  $("time").textContent = "00:00";
+  document.documentElement.style.removeProperty("--active");
+  controls();
+  waiting(s);
+  s.timer = setInterval(() => tick(s), 32);
+  prepare(s);
+};
+$("pause").onclick = () => {
+  const s = session;
+  if (!s) return;
+  s.paused = !s.paused;
+  controls();
+  if (s.paused) {
+    audio.pause();
+    halo();
+    status("Paused");
+  } else if (!s.current) advance(s);
+  else if (s.readMs) status("Text only");
+  else play(s);
+};
+$("stop").onclick = () => finish("Stopped", "Press Start to begin a new conversation.");
+window.addEventListener("pagehide", () => { if (session) $("stop").click(); });
