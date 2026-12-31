@@ -1,12 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 244">
 <style>
  :root {
-   --trim:#ffbd56; --shine:#ffe6a5;
-   --shade:#ac5405; --glow:#ffbd56;
- }
- @media (prefers-color-scheme:light) {
-   :root { --trim:#df8211; --shade:#8b4300 }
-   #shadow stop:first-child {stop-opacity:.28}
+   --trim:#80d6bd; --shine:#c1ffec;
+   --shade:#247760; --glow:#80d6bd;
  }
  stop, path, rect, circle {transition:stop-color .2s,fill .2s,stroke .2s}
 </style>

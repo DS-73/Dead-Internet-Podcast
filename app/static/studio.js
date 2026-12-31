@@ -17,23 +17,6 @@ for (const id of ["A", "B"]) {
   meters[id] = Array.from({length: 18}, () => eq.appendChild(document.createElement("i")));
 }
 
-function applyTheme(theme) {
-  root.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]').content =
-    getComputedStyle(root).getPropertyValue("--canvas").trim();
-  $("theme").title = "Switch to " + (theme === "light" ? "dark" : "light") + " mode";
-  $("theme").setAttribute("aria-label", $("theme").title);
-  drawWave();
-}
-$("theme").onclick = () => {
-  savedTheme = root.dataset.theme === "dark" ? "light" : "dark";
-  try { localStorage.setItem("dip_theme", savedTheme); } catch {}
-  applyTheme(savedTheme);
-};
-scheme.addEventListener("change", event => {
-  if (!savedTheme) applyTheme(event.matches ? "dark" : "light");
-});
-
 // Attach once, from a user gesture. Keep the native player available if
 // Web Audio is unavailable or the browser won't start an audio context.
 async function enableMeters() {
@@ -107,7 +90,7 @@ function drawWave() {
   pen.stroke();
   if (active) frame = requestAnimationFrame(drawWave);
 }
-applyTheme(root.dataset.theme);
+drawWave();
 new ResizeObserver(drawWave).observe(wave);
 reducedMotion.addEventListener("change", drawWave);
 

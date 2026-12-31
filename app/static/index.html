@@ -4,28 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111214">
-  <script>
-    // Apply the preference before the first paint, even if storage is blocked.
-    const scheme = matchMedia("(prefers-color-scheme: dark)");
-    let savedTheme;
-    try { savedTheme = localStorage.getItem("dip_theme"); } catch {}
-    if (!["dark", "light"].includes(savedTheme)) savedTheme = null;
-    document.documentElement.dataset.theme = savedTheme || (scheme.matches ? "dark" : "light");
-  </script>
   <title>Studio · Dead Internet Podcast</title>
   <link rel="icon" href="/static/mark.svg">
-  <link rel="stylesheet" href="/static/style.css?v=10">
-  <script src="/static/studio.js?v=10" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=12">
+  <script src="/static/studio.js?v=12" defer></script>
 </head>
 <body>
 <main>
   <header>
     <a href="/"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 17v6m8-12v18m8-24v30m8-22v14m8-10v6"/></svg>Dead Internet Podcast</a>
     <span id="count">Turn 0 / 10</span>
-    <button type="button" id="theme" aria-label="Switch theme">
-      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
-      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>
-    </button>
   </header>
   <form aria-label="Episode controls" novalidate>
     <div class="topic">
@@ -80,7 +68,7 @@
   <section aria-label="Podcast studio">
     <div class="stage">
       <figure id="A">
-        <div class="portrait"><img src="/static/ava.svg?v=10" alt="Ava, Host A"></div>
+        <div class="portrait"><img src="/static/ava.svg?v=12" alt="Ava, Host A"></div>
         <figcaption>Ava<small id="roleA">Witty Historian</small></figcaption>
         <div class="channel" aria-hidden="true"><div class="eq"></div></div>
       </figure>
@@ -91,7 +79,7 @@
         <span id="showName">Late-Night Studio</span>
       </div>
       <figure id="B">
-        <div class="portrait"><img src="/static/andrew.svg?v=10" alt="Andrew, Host B"></div>
+        <div class="portrait"><img src="/static/andrew.svg?v=12" alt="Andrew, Host B"></div>
         <figcaption>Andrew<small id="roleB">Curious Skeptic</small></figcaption>
         <div class="channel" aria-hidden="true"><div class="eq"></div></div>
       </figure>

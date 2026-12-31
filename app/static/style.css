@@ -1,8 +1,9 @@
 :root {
   color-scheme:dark;
+  accent-color:var(--primary);
   --canvas:#111214;
-  --spot:#303640;
-  --dots:#e4efff0e;
+  --spot:#38332f;
+  --dots:#fff1df0e;
   --surface:#202328;
   --raised:#292d33;
   --well:#15181c;
@@ -11,43 +12,19 @@
   --text:#f6f6f2;
   --secondary:#b1b7c0;
   --quiet:#939ba8;
-  --ava:#54e3ef;
-  --andrew:#ffbd58;
-  --halo-a:#1cdeff8a;
-  --halo-b:#ffab3099;
+  --primary:#ff934e;
+  --ava:var(--primary);
+  --andrew:#80d6bd;
+  --halo-a:#ff743f99;
+  --halo-b:#45c8a691;
   --progress:#49515a;
-  --live:#6de5b2;
+  --live:var(--primary);
   --alert:#ffac88;
   --active:var(--secondary);
-  --button:#60e5ec;
-  --button-ink:#0e292b;
+  --button:var(--primary);
+  --button-ink:#27150d;
   --shadow:0 12px 30px #0003;
   --inset:inset 0 2px 6px #0003;
-}
-:root[data-theme="light"] {
-  color-scheme:light;
-  --canvas:#f6f5f0;
-  --spot:#ffffff;
-  --dots:#49556c12;
-  --surface:#fff;
-  --raised:#f1f2f2;
-  --well:#eeefed;
-  --border:#cbd0d4;
-  --line:#dce0e1;
-  --text:#18212a;
-  --secondary:#515b67;
-  --quiet:#67727c;
-  --ava:#006d80;
-  --andrew:#924900;
-  --halo-a:#00bcd474;
-  --halo-b:#ff990088;
-  --progress:#b6bdc4;
-  --live:#046848;
-  --alert:#a33516;
-  --button:#006f80;
-  --button-ink:#fff;
-  --shadow:0 8px 24px #29334a0a;
-  --inset:inset 0 2px 5px #23334f0b;
 }
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;background-color:var(--canvas);isolation:isolate;color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
@@ -63,21 +40,19 @@ main{width:min(1120px,92%);margin:auto;padding-bottom:30px}
 header,header a,#status,form,.topic,.transport,button,.channel,.eq,summary{display:flex;align-items:center}
 header{gap:12px;height:clamp(68px,9vh,90px)}
 header a{gap:12px;color:inherit;text-decoration:none;font-size:22px;font-weight:650;letter-spacing:-.045em}
+header a:hover,header a:focus-visible{color:var(--primary)}
 header a svg{width:34px;fill:none;stroke:var(--ava);stroke-linecap:round;stroke-width:4.5}
-#count{margin-left:auto;color:var(--secondary);font:13px ui-monospace,Menlo,monospace;padding:8px 13px;border-radius:32px;background:var(--surface);border:1px solid var(--border)}
-#theme{height:40px;width:40px;flex:none;border:1px solid var(--border);border-radius:50%;background:var(--surface)}
-#theme:hover{color:var(--ava);border-color:currentColor}
-:root[data-theme=dark] .moon,:root[data-theme=light] .sun{display:none}
-#theme svg,summary svg{width:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#count{margin-left:auto;color:var(--primary);font:13px ui-monospace,Menlo,monospace;padding:8px 13px;border-radius:32px;background:var(--surface);border:1px solid var(--border)}
+summary svg{width:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #status{gap:9px;color:var(--secondary);font-size:12px;letter-spacing:.08em;font-weight:600;text-transform:uppercase}
 #status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 #status[data-state=playing]{color:var(--live)}
-#status[data-state=busy]{color:var(--andrew)}
+#status[data-state=busy]{color:var(--primary)}
 #status[data-state=error]{color:var(--alert)}
 #status[data-state=playing]:before{animation:blink 1.25s ease-in-out infinite alternate;box-shadow:0 0 9px var(--live)}
 @keyframes blink{to{opacity:.3}}
 form{position:relative;z-index:2;margin-top:10px;padding:9px 12px;border:1px solid var(--border);border-radius:32px;background:var(--surface);gap:12px}
-form:focus-within{border-color:var(--quiet)}
+form:focus-within{border-color:var(--primary)}
 form:has([aria-invalid=true]){border-color:var(--alert)}
 #topicHint{margin:0;font-size:14px;color:var(--alert)}
 #topicHint:not(:empty){margin:11px 0 0 16px}
@@ -86,7 +61,7 @@ button,select{cursor:pointer}
 button{justify-content:center;gap:9px;padding:0;border-radius:11px;height:46px;font-size:14px;font-weight:550}
 button:disabled{cursor:default;color:var(--quiet)}
 button:enabled:hover,select:hover{background-color:var(--border)}
-:focus-visible{outline:2px solid var(--ava);outline-offset:3px}
+:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 .topic{flex:1;gap:12px;padding-left:11px;min-width:0}
 .topic svg,#preset svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;color:var(--secondary);flex:none}
 input{width:100%;height:44px;padding:0;font-size:17px;letter-spacing:-.015em;outline:none!important}
@@ -180,7 +155,6 @@ details[open] summary svg:last-child{transform:rotate(180deg)}
   header a{font-size:16px;gap:5px}
   header a svg{width:24px;flex:none}
   #count{font-size:10px;padding:7px 8px;white-space:nowrap}
-  #theme{height:36px;width:36px}
   #status{font-size:12px;gap:5px}
   input{font-size:16px}
   form{padding:8px}
