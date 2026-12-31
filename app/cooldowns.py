@@ -40,9 +40,14 @@ def retry_delay(response):
     return delay
 
 
+def shared():
+    return bool(os.getenv("VERCEL") or os.getenv("UPSTASH_REDIS_REST_URL")
+                or os.getenv("UPSTASH_REDIS_REST_TOKEN"))
+
+
 async def cooldown(client, provider, delay=None):
     """Read seconds remaining, or record a failure (zero requests automatic backoff)."""
-    if not os.getenv("VERCEL"):
+    if not shared():
         with _lock:
             now = time.monotonic()
             until, count = _local.get(provider, (0, 0))
@@ -58,6 +63,11 @@ async def cooldown(client, provider, delay=None):
     key = f"podcast:{provider}"
     command = (["TTL", key] if delay is None else
                ["EVAL", _UPDATE, 2, key, key + ":failures", delay])
+    result = await redis_command(client, command)
+    return 1 if result == 0 else max(0, result)
+
+
+async def redis_command(client, command):
     try:
         url = os.environ["UPSTASH_REDIS_REST_URL"]
         token = os.environ["UPSTASH_REDIS_REST_TOKEN"]
@@ -69,6 +79,6 @@ async def cooldown(client, provider, delay=None):
         result = response.json()["result"]
         if type(result) is not int:
             raise ValueError
-        return 1 if result == 0 else max(0, result)
+        return result
     except (KeyError, TypeError, ValueError, httpx.HTTPError):
-        raise HTTPException(503, "Provider cooldown storage unavailable. Check Upstash.") from None
+        raise HTTPException(503, "The studio is temporarily unavailable. Please try again later.") from None

@@ -1,31 +1,53 @@
-"""Exercise the speech adapter with fixed lines, without spending LLM quota."""
+"""Compare identical lines through each provider. No server, files or LLM required."""
+import argparse
 import asyncio
-import json
-import tempfile
-from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 from dotenv import load_dotenv
 
-from app.speech import EdgeSpeech
+from app.speech import EdgeSpeech, GeminiSpeech
+
+LINES = (
+    ("A", "My cat purred the whole way to the vet. Wasn't he scared?"),
+    ("B", "Hmm, he might've been. Cats can purr when they're nervous, too."),
+)
 
 
 async def main():
     load_dotenv()
-    folder = Path(tempfile.mkdtemp(prefix="dead-internet-"))
-    print(folder, flush=True)
-    engine = EdgeSpeech()
-    for host, text in (
-        ("A", "My cat purred the whole way to the vet. Wasn't he scared?"),
-        ("B", "Hmm, he might've been. Cats can purr when they're nervous, too."),
-    ):
-        audio, words = await asyncio.wait_for(engine.synthesize(host, text), 15)
-        assert all(0 <= w.start_ms < w.end_ms for w in words)
-        assert all(a.start_ms <= b.start_ms for a, b in zip(words, words[1:]))
-        clip = folder / f"{host}-{engine.voices[host]}.mp3"
-        clip.write_bytes(audio)
-        clip.with_suffix(".json").write_text(json.dumps([w.model_dump() for w in words], indent=2))
-        print(f"{clip.name} ({len(words)} words, {words[-1].end_ms} ms)")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="Generate and validate without playback")
+    parser.add_argument("--edge-only", action="store_true", help="Skip Gemini entirely")
+    args = parser.parse_args()
+    if not args.check and not shutil.which("ffplay"):
+        sys.exit("Install ffplay for playback, or use --check to test without sound.")
+    engines = [("Edge", EdgeSpeech())]
+    if not args.edge_only:
+        engines.insert(0, ("Gemini", GeminiSpeech()))
+    failed = False
+    for name, engine in engines:
+        print(name, flush=True)
+        for host, text in LINES:
+            try:
+                audio, words = await asyncio.wait_for(engine.synthesize(host, text), 20)
+                if not audio or not words or any(w.end_ms <= w.start_ms for w in words):
+                    raise ValueError
+            except Exception:
+                print(f"  {host} unavailable. Check configuration, quota or connection.")
+                failed = True
+                continue
+            print(f"  {host}  {len(words)} words  {words[-1].end_ms} ms", flush=True)
+            if not args.check:
+                player = subprocess.run(
+                    ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0"],
+                    input=audio, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                if player.returncode:
+                    sys.exit("Playback failed. Check your audio output or use --check.")
+    return int(failed)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    sys.exit(asyncio.run(main()))

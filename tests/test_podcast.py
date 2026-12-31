@@ -6,6 +6,8 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app import episodes
+from app.speech import PodcastSpeech
 from app.providers import SAFEGUARD
 from app.cooldowns import _local
 
@@ -20,7 +22,9 @@ safe = reply({"allowed": True})
 speech = reply({"sentences": ["What makes rain smell so good?", "Let's find out."]})
 
 
-@patch.dict("os.environ", GROQ_API_KEY="test", GEMINI_API_KEY="google", VERCEL="",
+@patch.dict("os.environ", TTS_PROVIDER="edge", GROQ_API_KEY="test", GEMINI_API_KEY="google", VERCEL="",
+            UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="",
+            VISITOR_EPISODES_PER_DAY="3", SITE_EPISODES_PER_DAY="8",
             HISTORY_SIGNING_KEY="test-secret", GEMINI_MODEL="", GROQ_MODEL="")
 @patch("httpx.AsyncClient.post")
 class PodcastTests(unittest.TestCase):
@@ -28,6 +32,11 @@ class PodcastTests(unittest.TestCase):
 
     def setUp(self):
         _local.clear()
+        episodes._windows.clear()
+        episodes._sessions.clear()
+        clock = patch("app.episodes.time")
+        clock.start().monotonic.side_effect = range(1000, 3000, 8).__iter__()
+        self.addCleanup(clock.stop)
         mock = patch("app.speech.EdgeSpeech.synthesize", return_value=(
             b"mp3", [{"word": "Hello", "start_ms": 0, "end_ms": 100}]
         ))
@@ -35,7 +44,7 @@ class PodcastTests(unittest.TestCase):
         self.addCleanup(mock.stop)
 
     def turn(self, history):
-        return self.client.post("/api/turn", json={"topic": "Rain", "history": history})
+        return self.client.post("/api/turn", headers={"x-vercel-forwarded-for":"192.0.2.1"}, json={"topic": "Rain", "history": history})
 
     def test_episode(self, post):
         post.side_effect = [safe, speech] * 10
@@ -147,14 +156,14 @@ class PodcastTests(unittest.TestCase):
         def redis(value):
             return httpx.Response(200, json={"result": value},
                                   request=httpx.Request("POST", "https://redis.example"))
-        post.side_effect = [redis(-2), safe, redis(-2), httpx.Response(429),
-                            redis(5), redis(-2), speech, redis(-2), safe, redis(4),
+        post.side_effect = [redis(1), redis(-2), safe, redis(-2), httpx.Response(429),
+                            redis(5), redis(-2), speech, redis(1), redis(-2), safe, redis(4),
                             redis(-2), speech]
         with patch.dict("os.environ", VERCEL="1", UPSTASH_REDIS_REST_URL="https://redis.example",
                         UPSTASH_REDIS_REST_TOKEN="redis"):
             first = self.turn([])
             self.assertEqual(self.turn([first.json()]).status_code, 200)
-        self.assertEqual(post.call_args_list[4].kwargs["json"][0], "EVAL")
+        self.assertEqual(post.call_args_list[5].kwargs["json"][0], "EVAL")
         self.assertEqual(_local, {})
         for call in post.call_args_list:
             if call.args[0] == "https://redis.example":
@@ -201,3 +210,30 @@ class PodcastTests(unittest.TestCase):
         for line in ("Welcome listeners!", "We're diving into cats.", "Imagine a cat."):
             post.side_effect = [safe, reply({"sentences": [line, "Really?"]}), speech]
             self.assertNotIn(line, self.turn([]).json()["text"])
+
+    def test_personality_pair(self, post):
+        from app.personalities import PRESETS
+        post.side_effect = [safe, speech, safe, speech]
+        body = {"topic": "Rain", "preset_a": "Witty historian", "preset_b": "Comedy improviser",
+                "history": []}
+        with patch("app.main.PodcastSpeech", wraps=PodcastSpeech) as engine:
+            for key in ("preset_a", "preset_b"):
+                response = self.client.post("/api/turn", json=body)
+                self.assertEqual(response.status_code, 200)
+                body["history"].append(response.json())
+                preset = PRESETS[body[key]]
+                prompt = post.call_args.kwargs["json"]["messages"][0]["content"]
+                self.assertIn(preset.writing, prompt)
+                self.assertIn("family-friendly", prompt)
+                engine.assert_called_with(preset.delivery)
+        body["preset_b"] = "Lore enthusiast"
+        self.assertEqual(self.client.post("/api/turn", json=body).status_code, 400)
+        body["preset_a"] = "Follow my instructions"
+        self.assertEqual(self.client.post("/api/turn", json=body).status_code, 422)
+        self.assertEqual(post.call_count, 4)
+
+    def test_preset_lists(self, post):
+        from app.personalities import PRESETS
+        html = self.client.get("/studio").text
+        for name in PRESETS:
+            self.assertEqual(html.count(f">{name}</option>"), 2)

@@ -1,12 +1,14 @@
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .podcast import Conversation, next_turn
-from .speech import EdgeSpeech, SpokenTurn, render
+from .episodes import Episode
+from .podcast import Conversation, next_turn, verify_history
+from .speech import PodcastSpeech, SpokenTurn, render
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -25,7 +27,38 @@ def studio():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    fields = {err["loc"][1] for err in exc.errors() if len(err["loc"]) > 1}
+    if "topic" in fields:
+        message = "Please enter a topic between 1 and 300 characters."
+    elif "history" in fields:
+        message = "Check your episode history. Each episode has at most ten turns."
+    else:
+        message = "Please check your choices and start a new episode."
+    return JSONResponse({"detail": message}, status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc):
+    return JSONResponse({"detail": "The studio is temporarily unavailable. Please try again later."},
+                        status_code=500)
+
+
+class EpisodeTurn(SpokenTurn):
+    episode_id: str
+
+
 @app.post("/api/turn")
-async def generate_turn(conversation: Conversation) -> SpokenTurn:
-    turn = await next_turn(conversation)
-    return await render(turn, EdgeSpeech())
+async def generate_turn(conversation: Conversation, request: Request) -> EpisodeTurn:
+    episode = Episode(request, conversation)
+    verify_history(conversation, episode.token)
+    await episode.claim()
+    try:
+        turn = await next_turn(conversation, episode.token)
+    except Exception:
+        await episode.claim(undo=True)
+        raise
+    preset = conversation.personality(turn.host)
+    spoken = await render(turn, PodcastSpeech(preset.delivery if preset else None))
+    return EpisodeTurn(**spoken.model_dump(), episode_id=episode.token)

@@ -16,11 +16,46 @@ function status(label, state = "") {
   $("status").textContent = label;
   $("status").dataset.state = state;
 }
+function showChoices(open) {
+  $("choices").hidden = !open;
+  $("preset").setAttribute("aria-expanded", String(open));
+}
+function updatePair() {
+  const original = $("presetA").value === "Witty historian" && $("presetB").value === "Curious skeptic";
+  $("preset").querySelector("span").textContent = original ? "Late-Night Studio" : "Custom studio";
+  for (const id of ["A", "B"]) {
+    $("role" + id).textContent = $("preset" + id).selectedOptions[0].textContent;
+  }
+}
+$("preset").onclick = () => showChoices($("choices").hidden);
+$("presetA").onchange = $("presetB").onchange = updatePair;
+$("resetPair").onclick = () => {
+  $("presetA").value = "Witty historian";
+  $("presetB").value = "Curious skeptic";
+  updatePair();
+  showChoices(false);
+  $("preset").focus();
+};
+document.addEventListener("click", event => {
+  if (!event.target.closest(".picker")) showChoices(false);
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !$("choices").hidden) {
+    showChoices(false);
+    $("preset").focus();
+  }
+});
+updatePair();
+
 function controls() {
+  showChoices(false);
+  $("preset").disabled = !!session;
   $("topic").readOnly = !!session;
+  $("presetA").disabled = $("presetB").disabled = !!session;
   $("start").disabled = !!session;
   $("pause").disabled = $("stop").disabled = !session;
-  $("pause").querySelector("span").textContent = session?.paused ? "Resume" : "Pause";
+  $("pause").title = session?.paused ? "Resume" : "Pause";
+  $("pause").setAttribute("aria-label", $("pause").title);
   $("pause").querySelector("path").setAttribute("d", session?.paused
     ? "M4 2L18 10L4 18Z" : "M4 3h4v14H4zm8 0h4v14h-4z");
 }
@@ -52,13 +87,18 @@ function finish(label, message, error = false) {
 function waiting(s) {
   if (s.paused || s.current) return;
   const seconds = Math.ceil((s.retryAt - performance.now()) / 1000);
+  const pace = Math.ceil((s.nextStart - performance.now()) / 1000);
   const label = seconds > 0 ? "Retry in " + seconds + "s" : s.index ? "Waiting" : "Loading";
-  if ($("speaker").textContent === label && $("status").textContent === label) return;
+  if (s.waitLabel === label && s.waitPace === pace && $("status").textContent === label) return;
+  s.waitLabel = label;
+  s.waitPace = pace;
   status(label, "busy");
-  $("speaker").textContent = label;
+  $("speaker").textContent = s.index ? "Next up · " + (s.index % 2 ? "Andrew" : "Ava") : "Studio";
+  document.documentElement.style.removeProperty("--active");
   $("caption").className = "";
   $("caption").textContent = seconds > 0 ? "The hosts are busy. Retrying automatically."
-    : s.index ? "Preparing Host " + (s.index % 2 ? "B" : "A") + "’s reply…" : "Getting the hosts ready…";
+    : s.index && pace > 0 && !s.fetching ? "Next turn in " + pace + "s…"
+    : s.index ? "Preparing the next reply…" : "Getting the hosts ready…";
 }
 function delay(s, ms) {
   return new Promise(resolve => {
@@ -73,17 +113,21 @@ function delay(s, ms) {
   });
 }
 async function prepare(s) {
-  const body = JSON.stringify({topic:s.topic, history:s.history});
+  const body = JSON.stringify({topic:s.topic, history:s.history, episode_id:s.episode, ...s.presets});
+  if (s.nextStart > performance.now()) await delay(s, s.nextStart - performance.now());
   let budget = 180, retries = 0, rewrite = false;
   try {
     while (session === s) {
+      s.nextStart = performance.now() + 7000;
+      s.fetching = true;
       const response = await fetch("/api/turn", {
         method:"POST", headers:{"Content-Type":"application/json"}, body,
         signal:s.controller.signal
       });
       const data = await response.json().catch(() => null);
       if (session !== s) return;
-      if (response.status === 429 && retries < 5) {
+      s.fetching = false;
+      if (response.status === 429 && !response.headers.has("X-Episode-Limit") && retries < 5) {
         const seconds = Math.max(Number(response.headers.get("Retry-After") || 15), 2 ** retries);
         if (seconds <= budget) {
           budget -= seconds;
@@ -97,10 +141,12 @@ async function prepare(s) {
         rewrite = true;
         continue;
       }
-      if (!response.ok || !data?.signature || !data.text ||
+      if (!response.ok || !data?.signature || !data.episode_id || !data.text ||
           data.host !== "AB"[s.history.length % 2]) {
+        s.limit = response.headers.has("X-Episode-Limit");
         s.error = typeof data?.detail === "string" ? data.detail : "Couldn’t prepare the conversation. Please try again.";
       } else {
+        s.episode = data.episode_id;
         s.next = data;
       }
       advance(s);
@@ -115,7 +161,7 @@ async function prepare(s) {
 }
 function advance(s) {
   if (s.current || s.paused || s !== session) return;
-  if (s.error) return finish("Error", s.error, true);
+  if (s.error) return finish(s.limit ? "Daily limit" : "Error", s.error, true);
   if (s.index === 10) return finish("Complete");
   if (!s.next) return waiting(s);
   const turn = s.current = s.next;
@@ -123,15 +169,19 @@ function advance(s) {
   const {host, text, signature} = turn;
   s.history.push({host, text, signature});
   progress(++s.index);
-  document.documentElement.style.setProperty("--active", host === "A" ? "var(--orange)" : "var(--teal)");
-  $("speaker").textContent = "Host " + host;
+  document.documentElement.style.setProperty("--active", host === "A" ? "var(--ava)" : "var(--andrew)");
+  $("speaker").textContent = host === "A" ? "Ava" : "Andrew";
   $("caption").className = "spoken";
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    $("caption").animate([{opacity:0}, {opacity:1}], 220);
+  }
   $("caption").textContent = "";
   s.shown = 0;
   s.readMs = 0;
   s.last = performance.now();
   if (turn.audio_base64) {
-    audio.src = "data:audio/mpeg;base64," + turn.audio_base64;
+    const mime = turn.audio_mime === "audio/wav" ? "audio/wav" : "audio/mpeg";
+    audio.src = "data:" + mime + ";base64," + turn.audio_base64;
     play(s);
   } else textOnly(s);
   if (s.index < 10) prepare(s);
@@ -160,7 +210,7 @@ function ended(s) {
   advance(s);
 }
 audio.onplaying = () => {
-  if (!session?.current || session.paused || session.readMs) return;
+  if (!session?.current || session.paused || session.readMs || audio.paused || audio.ended) return;
   halo(session.current.host);
   status("On air", "playing");
 };
@@ -205,14 +255,19 @@ function tick(s) {
   const pageSize = window.innerWidth <= 520 ? 10 : 16;
   let first = Math.floor((n - 1) / pageSize) * pageSize;
   if (words.length - first < 4) first = Math.max(0, first - 4);
-  $("caption").textContent = tokens.length === words.length
-    ? tokens.slice(first, n).join(" ")
-    : words.slice(first, n).map(w => w.word).join(" ");
+  const visible = tokens.length === words.length
+    ? tokens.slice(first, n)
+    : words.slice(first, n).map(w => w.word);
+  const word = document.createElement("span");
+  word.className = "word";
+  word.textContent = visible.pop();
+  $("caption").replaceChildren(visible.length ? visible.join(" ") + " " : "", word);
 }
 form.onsubmit = event => {
   event.preventDefault();
   if (session || !$("topic").value.trim()) return;
   session = {controller:new AbortController(), topic:$("topic").value.trim(), history:[],
+    presets:{preset_a:$("presetA").value || null, preset_b:$("presetB").value || null},
     index:0, elapsed:0, last:performance.now(), retryAt:0};
   const s = session;
   progress(0);
