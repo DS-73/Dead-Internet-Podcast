@@ -122,6 +122,9 @@ footer{padding:22px 0}
 #meter i{width:10px;height:10px;border-radius:50%;background:var(--progress);overflow:hidden}
 #meter i:before{content:"";display:block;height:100%;background:var(--ava);transform-origin:left;transform:scaleX(var(--fill,0))}
 #meter i:nth-child(even):before{background:var(--andrew)}
+.credit{display:block;margin-top:18px;text-align:center;font-size:13px}
+.credit a{color:var(--quiet);text-underline-offset:3px}
+.credit a:hover,.credit a:focus-visible{color:var(--primary)}
 details{border-top:1px solid var(--border);overflow:hidden}
 summary{padding:12px 0;gap:11px;cursor:pointer;font-weight:550;list-style:none}
 summary:focus-visible,#log:focus-visible{outline-offset:-3px}

@@ -10,6 +10,16 @@ from app.main import app
 
 
 class StudioTests(unittest.TestCase):
+    def test_public_credit(self):
+        with TestClient(app) as client:
+            for path in ("/", "/studio"):
+                with self.subTest(path=path):
+                    self.assertRegex(
+                        client.get(path).text,
+                        r'<a [^>]*href="https://github.com/DS-73/Dead-Internet-Podcast"'
+                        r'[^>]*>Dead Internet Podcast by DS-73</a>',
+                    )
+
     def test_direct_navigation(self):
         for vercel in ("", "1"):
             with self.subTest(vercel=vercel), patch.dict(os.environ, VERCEL=vercel):

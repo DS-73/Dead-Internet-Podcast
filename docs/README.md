@@ -21,3 +21,7 @@ Ava and Andrew alternate for ten turns. FastAPI authenticates each transcript pr
 3. For a live test, start a topic and filter the Network panel by `/api/`. Match the first draft and finalized speech response to the [sequence diagram](architecture.md#how-the-studio-overlaps-work). Real episodes consume quota.
 
 The diagrams use Mermaid in Markdown. View them on GitHub or in a Mermaid-enabled Markdown preview. Each diagram also has a text explanation.
+
+## Publishing a fork
+
+The [custom license](../LICENSE) allows commercial use and requires visible attribution for public releases. Keep the copyright and permission notices, credit [Dead Internet Podcast by DS-73](https://github.com/DS-73/Dead-Internet-Podcast) in the distribution, and keep a visible repository link in public apps. The landing page and studio include this credit by default. Use your own credentials and deployment URL when publishing a fork.

@@ -30,7 +30,7 @@
     }
     p, span { color: #ff6946; }
     div { color: #c6c5c1; }
-    a {
+    main > a {
       display: inline-flex;
       align-items: center;
       gap: 1.5rem;
@@ -42,8 +42,11 @@
       text-decoration: none;
       font-weight: 700;
     }
-    a:hover { background: #ff866a; }
+    main > a:hover { background: #ff866a; }
     a:focus-visible { outline: 3px solid #f5f2e9; outline-offset: 5px; }
+    .credit { display: block; margin-top: 2rem; font-size: .8rem; }
+    .credit a { color: #c6c5c1; text-underline-offset: 3px; }
+    .credit a:hover { color: #ff866a; }
   </style>
 </head>
 <body>
@@ -52,6 +55,7 @@
     <h1>Dead Internet<br><span>Podcast</span></h1>
     <div>Two AI hosts. A topic of your choice.</div>
     <a href="/studio">Enter studio <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg></a>
+    <small class="credit"><a href="https://github.com/DS-73/Dead-Internet-Podcast" target="_blank" rel="noopener noreferrer">Dead Internet Podcast by DS-73</a></small>
   </main>
 </body>
 </html>
