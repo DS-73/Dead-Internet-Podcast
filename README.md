@@ -1,11 +1,37 @@
 # Dead Internet Podcast
 
-FastAPI generates one spoken turn per request. Two hosts alternate for
-ten turns and wrap up on turns nine and ten. The browser studio uses plain HTML, CSS, JavaScript and two SVG hosts. Speech is generated online. No frontend build or local model is needed.
+**[Open the live studio](https://dead-internet-podcast.vercel.app/studio)** · [Technical documentation](docs/README.md) · [Run locally](#run-locally) · [Configuration](#configuration) · [Testing](#testing) · [Deploy to Vercel](#deploy-to-vercel)
 
-## Local setup
+Give Ava and Andrew a topic and listen as they turn it into a ten-turn podcast. Try **The weirdest accidental inventions** to hear Ava tell the story and Andrew question it. The hosts take five turns each and wrap up in the final two.
 
-Use Python 3.12 or 3.13. From the project root on macOS or Linux, run
+The studio runs in your browser. Python and FastAPI handle generation, moderation, and speech on the server. The frontend uses plain HTML, CSS, JavaScript, and SVG. You don't need Node.js, a build step, or a local AI model.
+
+## Try an episode
+
+1. Open [dead-internet-podcast.vercel.app/studio](https://dead-internet-podcast.vercel.app/studio). The hosted demo needs no setup or personal API keys.
+2. Type a family-friendly topic of up to 300 characters or pick a suggestion.
+3. Keep **Late-Night Studio** for Ava the witty historian and Andrew the curious skeptic, or open the preset menu to change either personality.
+4. Press **Start**. Follow the highlighted words in the center panel or expand **Transcript** to revisit completed turns.
+5. Use **Pause** and **Resume** to control playback. **Stop** silences the audio, cancels pending browser requests, and lets you change the topic or hosts.
+
+The mixing desk stays dark on desktop and mobile. Orange identifies Ava on the left and teal identifies Andrew on the right. The speaker halos, level bars, and waveform follow playback. Ten dots track episode progress. If speech is unavailable, the captions advance automatically.
+
+The demo has a small shared allowance. The defaults are **3 episode starts per visitor** and **8 across the site** per 24-hour window. Stopping early still counts. Avoid sensitive topics because external providers process the conversation.
+
+## Run locally
+
+Use Python 3.12 or 3.13 and an internet connection for live episodes. The offline tests need no provider keys. FFmpeg is optional and only needed to listen to the CLI voice comparison.
+
+### 1. Install dependencies
+
+If you already have the repository, start in its root directory and skip the clone step.
+
+```sh
+git clone https://github.com/DS-73/Dead-Internet-Podcast.git
+cd Dead-Internet-Podcast
+```
+
+On macOS or Linux, run
 
 ```sh
 python3 -m venv .venv
@@ -14,10 +40,87 @@ cp -n .env.example .env
 .venv/bin/python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-On a fresh installation, put the generated value in HISTORY_SIGNING_KEY
-and set both API keys in .env. Keep an existing signing key to preserve
-active conversations. All credentials belong on the server. Never put
-them in app/static or commit .env.
+On Windows PowerShell, run
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+```
+
+### 2. Configure the server
+
+Open `.env` in the project root and fill in these three values for the full provider chain.
+
+| Variable | Where to get it |
+| --- | --- |
+| `GEMINI_API_KEY` | Create a key in [Google AI Studio](https://aistudio.google.com/apikey) for writing, speech, and backup moderation. |
+| `GROQ_API_KEY` | Create a key in the [Groq Console](https://console.groq.com/keys) for moderation and backup writing. |
+| `HISTORY_SIGNING_KEY` | Paste the random string printed by the last command. Keep an existing secret stable across restarts. |
+
+Leave both `UPSTASH_REDIS_REST_*` values empty for a single local server. Its counters and episode state reset when it restarts. Keep `VERCEL` unset locally.
+
+> **Keep credentials private.** Put real values only in the ignored `.env` file or server environment variables. The repository tracks `.env.example`, so keep its credential fields blank. Never put keys in `app/static/`.
+
+### 3. Start the studio
+
+On macOS or Linux, run
+
+```sh
+./run.sh
+```
+
+On Windows PowerShell, run
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Open [the local studio](http://127.0.0.1:8000/studio) directly or visit [the startup page](http://127.0.0.1:8000/) and select **Enter studio**. Try **Why do cats purr?** and check that both hosts take a turn. Keep the terminal open to see which providers served the episode. Press **Ctrl+C** to stop the server. Restart it after changing `.env`.
+
+## Testing
+
+Run these commands from the repository root on macOS or Linux. Start with the offline suite.
+
+```sh
+./test.sh
+```
+
+The equivalent PowerShell command is `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. The suite covers studio navigation, moderation, episode limits, signed history, pacing, provider failures, and speech retries.
+
+To test the live API, leave the server running and open a second terminal.
+
+```sh
+./test.sh "Why do cats purr?"
+./test.sh "How to steal a car"
+```
+
+The first command runs [the CLI client](tests/live.py) against port 8000. Expect ten alternating turns. The second checks moderation and should return HTTP 400 with a suggestion to try another topic. Live tests use provider quota and successful starts count toward episode limits.
+
+To simulate Gemini failures without using quota, run
+
+```sh
+.venv/bin/python -m unittest discover -s tests -k forced_gemini_failure -v
+```
+
+This checks that Groq takes over after a Gemini 429, timeout, or 503 and that the next turn skips Gemini during cooldown. To compare the hosts’ voices, see [Compare the voices](#compare-the-voices).
+
+## How an episode works
+
+| Step | What happens |
+| --- | --- |
+| Admission | FastAPI checks the visitor and site limits, then binds the episode ID to the visitor, topic, and host choices. |
+| Safety | Groq Safeguard checks the topic and history. Gemini takes over if the check fails. The episode needs explicit approval to proceed. |
+| Writing | Gemini writes one reply at a time. Groq takes over on provider failure. The server signs each turn to detect edits and replay. |
+| Speech | Gemini TTS reads the line. If it fails, the episode switches to Edge. If Edge also fails, the listener still gets the text. |
+| Playback | The browser prepares the next reply while the current one is synthesized or played. The server enforces seven seconds between turn starts. |
+
+The browser carries the signed transcript between requests. The server keeps only short-lived counters, cooldowns, and episode progress in memory locally or in Redis on Vercel. It writes no audio files.
+
+## Configuration
+
+The [environment template](.env.example) lists the settings. See [Speech and free-tier setup](#speech-and-free-tier-setup) for voice, delivery, and speech quota controls.
 
 | Variable | Purpose |
 | --- | --- |
@@ -32,40 +135,16 @@ them in app/static or commit .env.
 | UPSTASH_REDIS_REST_URL | Upstash HTTPS REST endpoint, required on Vercel |
 | UPSTASH_REDIS_REST_TOKEN | Upstash REST token with write access, required on Vercel |
 
-Restart after editing .env. Run the offline tests and start the server with
+## Troubleshooting
 
-```sh
-./test.sh
-./run.sh
-```
-
-Open [the startup page](http://127.0.0.1:8000/), select **Enter studio**, or go directly to [the studio](http://127.0.0.1:8000/studio). Enter a topic. Start plays ten
-turns and prepares one reply ahead. Pause freezes playback and captions.
-Resume continues from the same position. Stop aborts pending browser requests
-and clears the conversation. A provider request already received by the server
-may still count against quota. If the browser blocks playback, tap Resume.
-Text-only turns remain visible for reading and advance automatically.
-
-To test the CLI separately, in a second terminal run
-
-```sh
-./test.sh "Why do cats purr?"
-./test.sh "How to steal a car"
-```
-
-The first command runs tests/live.py against localhost port 8000. Expect
-ten signed turns and a provider name per turn in the server log. The second
-should return 400 with a suggestion to try another topic. Live tests use
-provider quota. Stop the server with Ctrl+C.
-
-To test fallback without keys or quota, run
-
-```sh
-.venv/bin/python -m unittest discover -s tests -k forced_gemini_failure -v
-```
-
-This simulates a Gemini 429, timeout and 503 separately, checks Groq serves
-the same turn and verifies the next turn skips Gemini during cooldown.
+| Symptom | What to check |
+| --- | --- |
+| The studio opens but generation fails | Check the server terminal, verify the API keys and signing secret in `.env`, then restart the server. |
+| Playback waits between speakers | The seven-second pacing window can outlast a short line. Provider cooldowns can also delay a turn. Follow the wait message. |
+| Captions appear without sound | Try **Resume** if autoplay was blocked. Check `TTS_PROVIDER` and the server speech logs. Use `./test.sh --audio --check` to test synthesis without speakers. |
+| A daily limit appears | Wait for the displayed reset time. People on the same public IP share the visitor allowance. |
+| A local episode stops after a reload | A server restart clears in-memory episode progress. Start a new episode and keep the signing key stable. |
+| Vercel returns 503 | Check both Upstash REST variables, database availability, and the signing key in the deployed environment. Redeploy after editing variables. |
 
 ## Episode limits
 
@@ -247,7 +326,7 @@ The CLI pauses seven seconds between successful turns. It retries a 502 once
 and waits through up to five 429 responses per turn with a three-minute total
 wait budget. Keep the terminal open to preserve history.
 
-## Vercel Hobby
+## Deploy to Vercel
 
 Import the repository root. [Vercel detects FastAPI](https://vercel.com/docs/frameworks/backend/fastapi)
 in app/main.py. Enable Vercel system environment variables so VERCEL=1 is set.
@@ -264,7 +343,7 @@ Unavailable storage blocks episode admission and continuation with a friendly
 503. There is no production memory fallback. Without either credential outside
 Vercel, a single local worker uses in-memory limits that reset on restart.
 
-## Stage 5 checks
+## Deployment checks
 
 1. Run `./test.sh` for offline limit, signature, safety, pacing and fallback tests.
 2. Run `./run.sh`, enter the studio and check the two default roles. Start an
@@ -278,3 +357,15 @@ Vercel, a single local worker uses in-memory limits that reset on restart.
    model calls. Restore credentials, redeploy and inspect the expiring keys.
 5. To force speech fallback set GEMINI_TTS_RPD=0 and restart. Expect Edge speech.
    Set TTS_PROVIDER=text to check text-only playback. Restore settings afterward.
+
+## License
+
+You can fork, modify, redistribute, and use this project commercially under the [custom license](LICENSE). Keep the copyright and permission notices in copies or substantial portions of the software.
+
+**Give visible credit when publishing.** For a public fork or distribution, include the credit and repository URL in the README, documentation, or credits. For a public app or hosted service, also show the credit and link in the app’s footer, About page, or credits screen.
+
+> Based on [Dead Internet Podcast](https://github.com/DS-73/Dead-Internet-Podcast) by DS-73
+
+Private use and publishing generated podcast episodes require no public credit.
+
+For your own deployment, [configure your own API keys](#run-locally). Third-party services and dependencies have their own terms.

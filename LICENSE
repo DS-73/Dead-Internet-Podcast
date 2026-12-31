@@ -1,0 +1,39 @@
+Dead Internet Podcast License (Custom)
+
+Copyright (c) 2026 DS-73
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+If you publicly distribute the Software or a substantial portion of it,
+with or without modifications, you must visibly credit Dead Internet Podcast
+by DS-73 and include the original repository URL shown below in the README,
+documentation, or credits accompanying the distribution.
+
+If you make an application incorporating the Software or a substantial
+portion of it available to the public, including as a hosted service, you
+must also display that credit and a link to the original repository in a
+footer, About page, credits screen, or similarly accessible location within
+the application.
+
+Suggested credit:
+Based on Dead Internet Podcast by DS-73
+https://github.com/DS-73/Dead-Internet-Podcast
+
+Private use does not require public attribution. These attribution
+requirements do not apply to podcast episodes generated with the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
