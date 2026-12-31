@@ -66,8 +66,10 @@ class SignedTurn(Turn):
     signature: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-def sign(secret, topic, history, pair, episode_id):
+def sign(secret, topic, history, pair, episode_id, *, fallback=False):
     payload = [episode_id, topic, pair, [(t.host, t.text) for t in history]]
+    if fallback:
+        payload.append("tts:edge")
     message = json.dumps(payload, separators=(",", ":"))
     return hmac.digest(secret.encode(), message.encode(), "sha256").hex()
 
@@ -126,18 +128,30 @@ class Conversation(BaseModel):
         return self
 
 
-def verify_history(request: Conversation, episode_id: str):
+def verify_history(request: Conversation, episode_id: str) -> bool:
+    """Recover the monotonic speech latch from authenticated turn signatures."""
     secret = os.getenv("HISTORY_SIGNING_KEY")
     if not secret:
         raise HTTPException(503, "Configure HISTORY_SIGNING_KEY on the server.")
+    fallback = False
     for i, entry in enumerate(request.history):
-        expected = sign(secret, request.topic, request.history[:i + 1], request.pair, episode_id)
-        if not hmac.compare_digest(entry.signature, expected):
+        args = (secret, request.topic, request.history[:i + 1], request.pair, episode_id)
+        # A prefix can transition to Edge once. Only the server can sign that
+        # transition. After it, no unlatched signature is accepted.
+        if not fallback and hmac.compare_digest(entry.signature, sign(*args)):
+            continue
+        if not hmac.compare_digest(entry.signature, sign(*args, fallback=True)):
             raise HTTPException(400, "History changed. Please start a new conversation.")
+        fallback = True
+    return fallback
 
 
-async def next_turn(request: Conversation, episode_id: str) -> SignedTurn:
-    secret = os.environ["HISTORY_SIGNING_KEY"]
+def sign_turn(request: Conversation, episode_id: str, turn: Turn, fallback: bool):
+    return sign(os.environ["HISTORY_SIGNING_KEY"], request.topic, [*request.history, turn],
+                request.pair, episode_id, fallback=fallback)
+
+
+async def next_turn(request: Conversation, episode_id: str, fallback=False) -> SignedTurn:
     data = request.model_dump_json(include={"topic": True, "history": {"__all__": {"host", "text"}}})
     async with httpx.AsyncClient(timeout=20) as client:
         allowed, _ = await complete(client, POLICY, data, "allowed", {"type": "boolean"})
@@ -174,9 +188,9 @@ async def next_turn(request: Conversation, episode_id: str) -> SignedTurn:
                     if STOCK.search(text) or (index and len(text.split()) >= 45):
                         raise ValueError("Rewrite the spoken turn")
                     turn = Turn(host=host, text=text)
-                    signature = sign(secret, request.topic, [*request.history, turn], request.pair, episode_id)
                     logger.info("Podcast turn=%d provider=%s", index + 1, provider)
-                    return SignedTurn(host=host, text=text, signature=signature)
+                    return SignedTurn(host=host, text=text,
+                                      signature=sign_turn(request, episode_id, turn, fallback))
                 except ValueError:
                     pass
             logging.getLogger(__name__).warning(

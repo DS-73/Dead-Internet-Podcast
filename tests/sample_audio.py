@@ -20,6 +20,7 @@ async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true", help="Generate and validate without playback")
     parser.add_argument("--edge-only", action="store_true", help="Skip Gemini entirely")
+    parser.add_argument("--host", choices=("A", "B"), help="Only test this host")
     args = parser.parse_args()
     if not args.check and not shutil.which("ffplay"):
         sys.exit("Install ffplay for playback, or use --check to test without sound.")
@@ -30,8 +31,10 @@ async def main():
     for name, engine in engines:
         print(name, flush=True)
         for host, text in LINES:
+            if args.host and host != args.host:
+                continue
             try:
-                audio, words = await asyncio.wait_for(engine.synthesize(host, text), 20)
+                audio, words = await asyncio.wait_for(engine.synthesize(host, text), 28)
                 if not audio or not words or any(w.end_ms <= w.start_ms for w in words):
                     raise ValueError
             except Exception:

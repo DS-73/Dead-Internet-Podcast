@@ -5,11 +5,20 @@ const audio = new Audio();
 const two = n => String(n).padStart(2, "0");
 let session = null;
 
-for (const height of [9,20,13,32,55,22,46,76,38,100,61,31,75,44,57,18,36,22,9]) {
-  const bar = $("wave").appendChild(document.createElement("i"));
-  bar.style.setProperty("--height", height + "%");
-  bar.style.setProperty("--delay", -height / 70 + "s");
+for (const eq of document.querySelectorAll(".eq")) {
+  for (const height of [30, 60, 42, 100, 65, 87, 45, 68, 30]) {
+    const bar = eq.appendChild(document.createElement("i"));
+    bar.style.setProperty("--height", height + "%");
+    bar.style.setProperty("--delay", -height / 70 + "s");
+  }
 }
+$("topics").onclick = event => {
+  const chip = event.target.closest("button");
+  if (!chip || session) return;
+  $("topic").value = chip.textContent;
+  $("topic").focus();
+};
+
 for (let i = 0; i < 10; i++) $("meter").appendChild(document.createElement("i"));
 
 function status(label, state = "") {
@@ -23,6 +32,7 @@ function showChoices(open) {
 function updatePair() {
   const original = $("presetA").value === "Witty historian" && $("presetB").value === "Curious skeptic";
   $("preset").querySelector("span").textContent = original ? "Late-Night Studio" : "Custom studio";
+  $("showName").textContent = $("preset").querySelector("span").textContent;
   for (const id of ["A", "B"]) {
     $("role" + id).textContent = $("preset" + id).selectedOptions[0].textContent;
   }
@@ -51,6 +61,7 @@ function controls() {
   showChoices(false);
   $("preset").disabled = !!session;
   $("topic").readOnly = !!session;
+  $("topics").hidden = !!session;
   $("presetA").disabled = $("presetB").disabled = !!session;
   $("start").disabled = !!session;
   $("pause").disabled = $("stop").disabled = !session;
@@ -60,8 +71,28 @@ function controls() {
     ? "M4 2L18 10L4 18Z" : "M4 3h4v14H4zm8 0h4v14h-4z");
 }
 function progress(n) {
-  $("count").textContent = "Turn " + two(n) + " / 10";
-  [...$("meter").children].forEach((bar, i) => bar.classList.toggle("done", i < n));
+  $("count").textContent = "Turn " + n + " / 10";
+  if (!n) {
+    $("meter").setAttribute("aria-valuenow", "0");
+    for (const bar of $("meter").children) bar.style.removeProperty("--fill");
+  }
+}
+function fillTurn(n, fraction) {
+  const fill = Math.min(1, Math.max(0, fraction));
+  $("meter").children[n - 1].style.setProperty("--fill", fill);
+  $("meter").setAttribute("aria-valuenow", Math.floor((n - 1 + fill) * 10));
+}
+function recordTurn({host, text}) {
+  const log = $("log");
+  const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 20;
+  const row = document.createElement("p");
+  const name = document.createElement("strong");
+  name.textContent = host === "A" ? "Ava" : "Andrew";
+  row.dataset.host = host;
+  row.append(name, text);
+  log.append(row);
+  $("total").textContent = log.childElementCount;
+  if (follow) log.scrollTop = log.scrollHeight;
 }
 function halo(host) {
   for (const id of ["A", "B"]) $(id).classList.toggle("talking", id === host);
@@ -188,7 +219,7 @@ function advance(s) {
 }
 function textOnly(s) {
   halo();
-  s.readMs = Math.max(3500, s.current.text.split(/\s+/).length * 340);
+  s.readMs = s.readTotal = Math.max(3500, s.current.text.split(/\s+/).length * 340);
   $("caption").textContent = s.current.text;
   if (!s.paused) status("Text only");
 }
@@ -205,7 +236,10 @@ function play(s) {
   });
 }
 function ended(s) {
+  if (session !== s || !s.current) return;
   halo();
+  fillTurn(s.index, 1);
+  recordTurn(s.current);
   s.current = null;
   advance(s);
 }
@@ -218,7 +252,16 @@ audio.onwaiting = () => {
   halo();
   if (session?.current && !session.paused && !session.readMs) status("Buffering", "busy");
 };
-audio.onpause = () => { if (audio.paused) halo(); };
+audio.onpause = () => {
+  if (!audio.paused) return;
+  halo();
+  if (session?.current && !audio.ended && !session.paused && !session.readMs &&
+      $("status").dataset.state === "playing") {
+    session.paused = true;
+    controls();
+    status("Paused");
+  }
+};
 audio.onended = () => {
   if (session?.current && audio.ended && !session.readMs) ended(session);
 };
@@ -236,9 +279,11 @@ function tick(s) {
   $("time").textContent = two(Math.floor(s.elapsed / 60000)) + ":" + two(Math.floor(s.elapsed / 1000) % 60);
   if (s.readMs) {
     s.readMs -= delta;
+    fillTurn(s.index, 1 - s.readMs / s.readTotal);
     if (s.readMs <= 0) ended(s);
     return;
   }
+  if (audio.duration > 0) fillTurn(s.index, audio.currentTime / audio.duration);
   const words = s.current.word_timings || [];
   const ms = audio.currentTime * 1000;
   let n = s.shown;
@@ -271,6 +316,8 @@ form.onsubmit = event => {
     index:0, elapsed:0, last:performance.now(), retryAt:0};
   const s = session;
   progress(0);
+  $("log").replaceChildren();
+  $("total").textContent = "0";
   $("time").textContent = "00:00";
   document.documentElement.style.removeProperty("--active");
   controls();

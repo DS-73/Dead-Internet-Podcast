@@ -3,8 +3,10 @@ import base64
 import io
 import logging
 import re
-import wave
 import os
+import time
+import wave
+from contextlib import aclosing
 from typing import Protocol
 
 import edge_tts
@@ -15,6 +17,9 @@ from . import speech_quota
 from .cooldowns import retry_delay
 from .podcast import SignedTurn
 
+logger = logging.getLogger("uvicorn.error")
+EDGE_TIMEOUT = 12
+EDGE_BACKOFF = 0.35
 DEFAULT_VOICES = {"A": "en-US-AvaMultilingualNeural", "B": "en-US-AndrewMultilingualNeural"}
 
 
@@ -47,25 +52,58 @@ class SpeechEngine(Protocol):
         ...
 
 
+def voice_label(voice):
+    return voice if re.fullmatch(r"[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural|[A-Za-z]{2,24}", voice) else "custom"
+
+
+def log_failure(provider, host, voice, start, error, attempt=1):
+    safe_voice = voice_label(voice)
+    status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else "-"
+    logger.warning("TTS provider=%s host=%s voice=%s attempt=%d elapsed_ms=%d exception=%s status=%s",
+                   provider, host, safe_voice, attempt, (time.monotonic() - start) * 1000,
+                   type(error).__name__, status)
+
+
 class EdgeSpeech:
     def __init__(self):
         self.voices = {host: os.getenv(f"HOST_{host}_VOICE") or default
                        for host, default in DEFAULT_VOICES.items()}
 
     async def synthesize(self, host: str, text: str) -> tuple[bytes, list[WordTiming]]:
-        stream = edge_tts.Communicate(text, self.voices[host], boundary="WordBoundary")
+        primary = self.voices[host]
+        # Andrew's multilingual endpoint sometimes closes before any audio.
+        # Use the English Andrew variant on retry without adding another wait.
+        backup = "en-US-AndrewNeural" if host == "B" and primary == DEFAULT_VOICES["B"] else primary
+        for attempt, voice in enumerate((primary, backup), start=1):
+            start = time.monotonic()
+            try:
+                audio, words = await asyncio.wait_for(self._attempt(voice, text), EDGE_TIMEOUT)
+                logger.info("TTS provider=edge host=%s voice=%s attempt=%d elapsed_ms=%d audio_bytes=%d",
+                            host, voice_label(voice), attempt, (time.monotonic() - start) * 1000, len(audio))
+                return audio, words
+            except Exception as exc:
+                log_failure("edge", host, voice, start, exc, attempt)
+                if attempt == 2:
+                    raise SpeechUnavailable from None
+                await asyncio.sleep(EDGE_BACKOFF)
+
+    @staticmethod
+    async def _attempt(voice, text):
+        # Each attempt owns its connection and buffers. Never reuse partial audio.
+        stream = edge_tts.Communicate(text, voice, boundary="WordBoundary",
+                                      connect_timeout=5, receive_timeout=9, max_retries=0)
         audio = bytearray()
         words = []
-        async for event in stream.stream():
-            if event["type"] == "audio":
-                audio.extend(event["data"])
-            elif event["type"] == "WordBoundary":
-                # Edge reports offsets and durations in 100-nanosecond ticks.
-                start = event["offset"]
-                words.append(WordTiming(
-                    word=event["text"], start_ms=start // 10_000,
-                    end_ms=(start + event["duration"]) // 10_000,
-                ))
+        async with aclosing(stream.stream()) as events:
+            async for event in events:
+                if event["type"] == "audio":
+                    audio.extend(event["data"])
+                elif event["type"] == "WordBoundary":
+                    start = event["offset"]
+                    words.append(WordTiming(
+                        word=event["text"], start_ms=start // 10_000,
+                        end_ms=(start + event["duration"]) // 10_000,
+                    ))
         if not audio or not words:
             raise ValueError("Incomplete speech stream")
         return speaker_pause(audio, words[-1].end_ms), words
@@ -73,14 +111,12 @@ class EdgeSpeech:
 
 async def render(turn: SignedTurn, engine: SpeechEngine) -> SpokenTurn:
     try:
-        audio, words = await asyncio.wait_for(engine.synthesize(turn.host, turn.text), 32)
+        audio, words = await asyncio.wait_for(engine.synthesize(turn.host, turn.text), 45)
         return SpokenTurn(**turn.model_dump(), audio_mime="audio/wav" if audio.startswith(b"RIFF") else "audio/mpeg",
                           audio_base64=base64.b64encode(audio).decode("ascii"),
                           word_timings=words)
     except Exception as exc:
-        logging.getLogger("uvicorn.error").warning(
-            "Speech unavailable for host %s (%s)", turn.host, type(exc).__name__
-        )
+        logger.info("TTS provider=text host=%s reason=%s", turn.host, type(exc).__name__)
         return SpokenTurn(**turn.model_dump())
 
 
@@ -163,7 +199,7 @@ class GeminiSpeech:
                         delay = max(delay, 300)
                     if re.search(r"daily|per[ _-]*day|\brpd\b|requests/day", response.text, re.I):
                         delay = max(delay, speech_quota.until_reset())
-                    raise SpeechUnavailable
+                    response.raise_for_status()
                 encoded = next(part["data"] for step in response.json()["steps"]
                                if step["type"] == "model_output" for part in step["content"]
                                if part["type"] == "audio")
@@ -173,24 +209,28 @@ class GeminiSpeech:
                 return audio, estimate_words(audio, text)
             except Exception:
                 await speech_quota.block(client, delay)
-                raise SpeechUnavailable from None
+                raise
 
 
 class PodcastSpeech:
     def __init__(self, delivery: str | None = None):
         self.delivery = delivery
+        self.fallback_active = False
 
     async def synthesize(self, host, text):
         provider = os.getenv("TTS_PROVIDER", "gemini").lower()
-        if provider == "gemini":
+        if provider == "gemini" and not self.fallback_active:
+            start = time.monotonic()
             try:
                 result = await GeminiSpeech(self.delivery).synthesize(host, text)
-                logging.getLogger("uvicorn.error").info("Speech host=%s provider=gemini", host)
+                logger.info("TTS host=%s provider=gemini tts_fallback_active=false", host)
                 return result
-            except Exception:
-                logging.getLogger("uvicorn.error").info("Gemini speech unavailable, trying Edge")
+            except Exception as exc:
+                self.fallback_active = True
+                voice = os.getenv(f"GEMINI_TTS_VOICE_{host}") or GEMINI_VOICES[host]
+                log_failure("gemini", host, voice, start, exc)
         if provider in ("gemini", "edge"):
-            result = await asyncio.wait_for(EdgeSpeech().synthesize(host, text), 15)
-            logging.getLogger("uvicorn.error").info("Speech host=%s provider=edge", host)
-            return result
+            logger.info("TTS host=%s provider=edge tts_fallback_active=%s",
+                        host, str(self.fallback_active).lower())
+            return await EdgeSpeech().synthesize(host, text)
         raise SpeechUnavailable

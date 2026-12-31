@@ -95,3 +95,32 @@ class EpisodeTests(unittest.TestCase):
         self.start()
         self.assertIn("witty historian and storyteller", self.complete.await_args.args[1])
         self.assertNotIn("episode_id", self.complete.await_args.args[2])
+
+    def test_sticky_fallback(self):
+        os.environ.update(TTS_PROVIDER="gemini", GEMINI_API_KEY="test")
+        from app import speech_quota
+        from app.speech import WordTiming
+
+        clip = (b"mp3", [WordTiming(word="Rain", start_ms=0, end_ms=100)])
+        with patch.object(speech_quota, "_counts", {}), patch.object(speech_quota, "_until", 0), \
+                patch("httpx.AsyncClient.post", return_value=httpx.Response(429, request=httpx.Request("POST", "https://example.org"))) as gemini, \
+                patch("app.speech.EdgeSpeech.synthesize", side_effect=[TimeoutError(), clip, clip, clip]), \
+                self.assertLogs("uvicorn.error", level="INFO") as logs:
+            first = self.start().json()
+            self.assertIsNone(first["audio_base64"])
+            self.assertGreater(speech_quota._until, 0)
+            speech_quota._until = 0  # Shared cooldown expired before the next request.
+            body = {"topic": "Rain", "history": [], "episode_id": first["episode_id"]}
+            previous = first
+            for host in "BA":
+                body["history"].append({k: previous[k] for k in ("host", "text", "signature")})
+                self.clock.return_value += 60
+                response = self.client.post("/api/turn", json=body)
+                self.assertEqual(response.status_code, 200)
+                previous = response.json()
+                self.assertEqual(previous["host"], host)
+                self.assertEqual(previous["audio_mime"], "audio/mpeg")
+            gemini.assert_awaited_once()
+            self.assertEqual(self.start().status_code, 200)
+            self.assertEqual(gemini.await_count, 2)
+            self.assertIn("host=B provider=edge tts_fallback_active=true", " ".join(logs.output))

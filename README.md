@@ -136,7 +136,22 @@ configured. On Vercel an unavailable speech guard skips Gemini. Without Upstash,
 local counters are per process and reset on restart. A CLI process and a local
 server then have separate counters.
 
-Speech failures switch immediately to Edge. A separate Gemini speech cooldown
+If Gemini fails or its quota guard declines a request, the rest of that
+episode uses Edge for both hosts. The server signs this transition into the
+existing history signature, so clients must preserve the signature unchanged.
+The latch survives a text-only turn and a serverless worker change. Look for
+`provider=edge tts_fallback_active=true` in the server log. New episodes
+try Gemini again when shared limits allow.
+
+Each Edge turn gets up to two separate 12-second attempts with a 350 ms
+pause between attempts. If Host B’s default en-US-AndrewMultilingualNeural
+fails, attempt two uses en-US-AndrewNeural for the same line. Custom voices
+retry unchanged. A successful Edge log includes the voice and audio_bytes.
+Each attempt owns its WebSocket and discards partial
+audio on failure. If both fail, playback continues with signed text.
+Failure logs include provider, voice, host, attempt, elapsed milliseconds and
+exception type without the transcript, credentials or raw exception message.
+A separate Gemini speech cooldown
 lasts at least 30 seconds, honors longer Retry-After values, and lasts at least
 five minutes for authorization failures. Daily exhaustion skips Gemini until
 midnight Pacific. LLM routing and signed history are independent of audio.
@@ -165,7 +180,9 @@ tests the remaining voices and exits nonzero for an incomplete comparison.
 
 Use `./test.sh --audio --check` for silent generation without ffplay or
 `./test.sh --audio --check --edge-only` to avoid Gemini entirely.
-Run `./test.sh` for offline tests, including forced speech failures.
+Run `./test.sh --audio --edge-only --host B` to hear Andrew alone. Append
+`--check` for a silent test. Run `./test.sh` for offline tests, including
+`test_sticky_fallback` and the two Andrew retry tests.
 
 ## Routing and safety
 

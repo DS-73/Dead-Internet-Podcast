@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .episodes import Episode
-from .podcast import Conversation, next_turn, verify_history
+from .podcast import Conversation, next_turn, sign_turn, verify_history
 from .speech import PodcastSpeech, SpokenTurn, render
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -52,13 +52,18 @@ class EpisodeTurn(SpokenTurn):
 @app.post("/api/turn")
 async def generate_turn(conversation: Conversation, request: Request) -> EpisodeTurn:
     episode = Episode(request, conversation)
-    verify_history(conversation, episode.token)
+    fallback = verify_history(conversation, episode.token)
     await episode.claim()
     try:
-        turn = await next_turn(conversation, episode.token)
+        turn = await next_turn(conversation, episode.token, fallback)
     except Exception:
         await episode.claim(undo=True)
         raise
     preset = conversation.personality(turn.host)
-    spoken = await render(turn, PodcastSpeech(preset.delivery if preset else None))
+    engine = PodcastSpeech(preset.delivery if preset else None)
+    engine.fallback_active = fallback
+    spoken = await render(turn, engine)
+    if engine.fallback_active and not fallback:
+        # Sign the transition even when Edge also failed and only text survived.
+        spoken.signature = sign_turn(conversation, episode.token, turn, fallback=True)
     return EpisodeTurn(**spoken.model_dump(), episode_id=episode.token)

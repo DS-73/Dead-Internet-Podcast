@@ -95,7 +95,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
                           UPSTASH_REDIS_REST_TOKEN="db-token")
         def redis(n):
             return httpx.Response(200, json={"result": n}, request=httpx.Request("POST", "https://redis.example"))
-        self.post.side_effect = [redis(1), httpx.Response(429), redis(30), redis(0)]
+        self.post.side_effect = [redis(1), httpx.Response(429, request=httpx.Request("POST", "https://example.org")), redis(30), redis(0)]
         for _ in range(2):
             await render(self.turn, PodcastSpeech())
         self.assertEqual(self.edge.await_count, 2)
@@ -108,7 +108,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_preset_delivery_and_edge(self):
         from app.personalities import PRESETS
-        self.post.side_effect = [wav_reply(), httpx.Response(429)]
+        self.post.side_effect = [wav_reply(), httpx.Response(429, request=httpx.Request("POST", "https://example.org"))]
         style = PRESETS["Deadpan pragmatist"].delivery
         engine = PodcastSpeech(style)
         result = await render(self.turn, engine)
@@ -119,3 +119,63 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         result = await render(self.turn, engine)
         self.assertEqual(result.audio_mime, "audio/mpeg")
         self.edge.assert_awaited_once_with(self.turn.host, self.turn.text)
+
+
+class EdgeRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_andrew_stall_reopens_clean_stream(self):
+        import asyncio
+        from app.speech import EdgeSpeech
+
+        closed = []
+
+        async def stream():
+            try:
+                if not closed:
+                    yield {"type": "audio", "data": b"partial"}
+                    await asyncio.Event().wait()
+                yield {"type": "audio", "data": b"complete"}
+                yield {"type": "WordBoundary", "text": "Rain", "offset": 0, "duration": 1000000}
+            finally:
+                closed.append(True)
+
+        with patch.dict(os.environ, HOST_B_VOICE="en-US-AndrewMultilingualNeural"), \
+                patch("app.speech.edge_tts.Communicate") as connection, \
+                patch("app.speech.EDGE_TIMEOUT", 0.05), patch("app.speech.EDGE_BACKOFF", 0), \
+                self.assertLogs("uvicorn.error", level="WARNING") as logs:
+            connection.return_value.stream.side_effect = stream
+            audio, words = await EdgeSpeech().synthesize("B", "Rain")
+            self.assertEqual(audio, b"complete")
+            self.assertEqual(words[0].end_ms, 100)
+            self.assertEqual([call.args[1] for call in connection.call_args_list],
+                             ["en-US-AndrewMultilingualNeural", "en-US-AndrewNeural"])
+            self.assertEqual(len(closed), 2)
+            self.assertIn("host=B voice=en-US-AndrewMultilingualNeural", logs.output[0])
+            self.assertIn("elapsed_ms=", logs.output[0])
+            self.assertIn("TimeoutError", logs.output[0])
+
+    async def test_andrew_two_failures_return_only_signed_text(self):
+        turn = SignedTurn(host="B", text="It's raining. Really?", signature="1"*64)
+        with patch.dict(os.environ, TTS_PROVIDER="edge"), patch("app.speech.EDGE_BACKOFF", 0), \
+                patch("app.speech.EdgeSpeech._attempt", side_effect=TimeoutError("secret")) as attempt, \
+                self.assertLogs("uvicorn.error", level="WARNING") as logs:
+            result = await render(turn, PodcastSpeech())
+            self.assertEqual(attempt.await_count, 2)
+            self.assertNotIn("secret", str(logs.output))
+            self.assertEqual(result.signature, turn.signature)
+            self.assertEqual(result.text, turn.text)
+            self.assertIsNone(result.audio_base64)
+            self.assertEqual(result.word_timings, [])
+
+    async def test_andrew_closed_before_audio(self):
+        from edge_tts.exceptions import ConnectionClosedBeforeAudio
+        from app.speech import EdgeSpeech
+        audio = (b"mp3", [WordTiming(word="Rain", start_ms=0, end_ms=500)])
+        with patch.dict(os.environ, HOST_B_VOICE="en-US-AndrewMultilingualNeural"), \
+                patch("app.speech.EDGE_BACKOFF", 0), \
+                patch.object(EdgeSpeech, "_attempt", side_effect=[
+                    ConnectionClosedBeforeAudio("private"), audio]) as attempt, \
+                self.assertLogs("uvicorn.error", "INFO") as logs:
+            self.assertEqual(await EdgeSpeech().synthesize("B", "Rain"), audio)
+            self.assertEqual(attempt.await_args.args, ("en-US-AndrewNeural", "Rain"))
+            self.assertIn("audio_bytes=3", logs.output[-1])
+            self.assertNotIn("private", str(logs.output))
