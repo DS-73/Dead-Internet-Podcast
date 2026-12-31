@@ -10,6 +10,15 @@ from app.main import app
 
 
 class StudioTests(unittest.TestCase):
+    def test_analytics_loader(self):
+        with TestClient(app) as client:
+            for path in ("/", "/studio"):
+                with self.subTest(path=path):
+                    page = client.get(path).text
+                    self.assertEqual(page.count('src="/static/analytics.js"'), 1)
+                    self.assertNotIn("/_vercel/insights/script.js", page)
+            self.assertEqual(client.get("/static/analytics.js").status_code, 200)
+
     def test_public_credit(self):
         with TestClient(app) as client:
             for path in ("/", "/studio"):
@@ -40,7 +49,8 @@ class StudioTests(unittest.TestCase):
                             self.assertIn(".stage", asset.text)
                         elif ".js" in url:
                             self.assertIn("javascript", kind)
-                            self.assertIn('fetch("/api/turn"', asset.text)
+                            if url.startswith("/static/studio.js"):
+                                self.assertIn('fetch("/api/turn"', asset.text)
                         elif ".svg" in url:
                             self.assertIn("image/svg+xml", kind)
                             self.assertEqual(ElementTree.fromstring(asset.content).tag,

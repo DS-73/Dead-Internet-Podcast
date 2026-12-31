@@ -343,6 +343,10 @@ Unavailable storage blocks episode admission and continuation with a friendly
 503. There is no production memory fallback. Without either credential outside
 Vercel, a single local worker uses in-memory limits that reset on restart.
 
+### Web Analytics
+
+To track visits to the landing page and studio, enable **Web Analytics** in the Vercel project and redeploy. The integration runs on `.vercel.app` hosts and skips localhost. See [setup and verification](docs/operations.md#vercel-web-analytics) for custom domains and troubleshooting.
+
 ## Deployment checks
 
 1. Run `./test.sh` for offline limit, signature, safety, pacing and fallback tests.

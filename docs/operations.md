@@ -38,6 +38,14 @@ Set limits to nonnegative integers. Zero on either episode limit blocks new star
 5. In preview, run the [browser checklist](development.md#browser-checklist) with a harmless topic. Confirm both API calls succeed, the hosts alternate, and the episode counter advances. Check logs for provider selection.
 6. If a release breaks playback, compare asset versions and environment settings first. Restore the previous known-good deployment if needed. Keep its compatible signing key and database. Clients with incompatible signed history may need a fresh start.
 
+## Vercel Web Analytics
+
+Enable **Web Analytics** for the project in the [Vercel dashboard](https://vercel.com/dashboard), then deploy again so Vercel serves its analytics routes. See the [official setup guide](https://vercel.com/docs/analytics/quickstart).
+
+The [deferred loader](../app/static/analytics.js) runs on production and preview hosts ending in `.vercel.app`. Local development skips the tracking script. If you configure a custom domain, add its exact hostname to the loader condition. Both the landing page and studio load as separate documents, so each navigation can record a page view. The app sends no custom events or podcast content. Keep sensitive information out of URLs.
+
+To verify, visit `/` and follow **Enter studio** on the deployment. In the browser Network panel, check that `/_vercel/insights/script.js` loads successfully and a page-view request follows each page load. Confirm visits in the project’s Analytics dashboard. If the script returns 404, verify that Analytics was enabled before the latest deployment. A content blocker may also prevent collection. Playback works independently of analytics.
+
 ## Troubleshooting by symptom
 
 | Observation | First check | Recovery |
