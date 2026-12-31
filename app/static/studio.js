@@ -5,13 +5,112 @@ const audio = new Audio();
 const two = n => String(n).padStart(2, "0");
 let session = null;
 
-for (const eq of document.querySelectorAll(".eq")) {
-  for (const height of [30, 60, 42, 100, 65, 87, 45, 68, 30]) {
-    const bar = eq.appendChild(document.createElement("i"));
-    bar.style.setProperty("--height", height + "%");
-    bar.style.setProperty("--delay", -height / 70 + "s");
+const root = document.documentElement;
+const wave = $("wave");
+const pen = wave.getContext("2d");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const meters = {};
+let audioContext, analyser, samples, spectrum, frame, liveHost;
+
+for (const id of ["A", "B"]) {
+  const eq = $(id).querySelector(".eq");
+  meters[id] = Array.from({length: 18}, () => eq.appendChild(document.createElement("i")));
+}
+
+function applyTheme(theme) {
+  root.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content =
+    getComputedStyle(root).getPropertyValue("--canvas").trim();
+  $("theme").title = "Switch to " + (theme === "light" ? "dark" : "light") + " mode";
+  $("theme").setAttribute("aria-label", $("theme").title);
+  drawWave();
+}
+$("theme").onclick = () => {
+  savedTheme = root.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("dip_theme", savedTheme); } catch {}
+  applyTheme(savedTheme);
+};
+scheme.addEventListener("change", event => {
+  if (!savedTheme) applyTheme(event.matches ? "dark" : "light");
+});
+
+// Attach once, from a user gesture. Keep the native player available if
+// Web Audio is unavailable or the browser won't start an audio context.
+async function enableMeters() {
+  try {
+    audioContext ??= new AudioContext();
+    if (audioContext.state !== "running") await audioContext.resume();
+    if (analyser || audioContext.state !== "running") return;
+    const node = audioContext.createAnalyser();
+    node.fftSize = 2048;
+    node.smoothingTimeConstant = .75;
+    node.connect(audioContext.destination);
+    audioContext.createMediaElementSource(audio).connect(node);
+    analyser = node;
+    samples = new Uint8Array(node.fftSize);
+    spectrum = new Uint8Array(node.frequencyBinCount);
+  } catch {
+    // Metering is optional. Audio playback and captions remain independent.
   }
 }
+
+function drawWave() {
+  cancelAnimationFrame(frame);
+  const {width, height} = wave.getBoundingClientRect();
+  if (!pen || !width || !height) return;
+  const scale = window.devicePixelRatio || 1;
+  const w = Math.round(width * scale), h = Math.round(height * scale);
+  if (wave.width !== w || wave.height !== h) {
+    wave.width = w;
+    wave.height = h;
+  }
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
+  pen.clearRect(0, 0, width, height);
+  const palette = getComputedStyle(root);
+  const color = token => palette.getPropertyValue(token).trim();
+  const gradient = pen.createLinearGradient(0, 0, width, 0);
+  gradient.addColorStop(0, color("--ava"));
+  gradient.addColorStop(1, color("--andrew"));
+  pen.fillStyle = color("--line");
+  for (let x = 8; x < width; x += 12) {
+    for (let y = height/2 % 12; y < height; y += 12) pen.fillRect(x, y, 1, 1);
+  }
+  const playing = liveHost && !audio.paused && !audio.ended;
+  const active = playing && analyser && !reducedMotion.matches;
+  if (active) {
+    analyser.getByteTimeDomainData(samples);
+    analyser.getByteFrequencyData(spectrum);
+    meters[liveHost].forEach((bar, i) => {
+      const bin = Math.floor(3 * 1.31 ** i);
+      bar.style.setProperty("--level", Math.max(.15, spectrum[bin] / 255));
+    });
+  }
+  pen.strokeStyle = playing ? color(liveHost === "A" ? "--ava" : "--andrew") : gradient;
+  pen.lineCap = "round";
+  pen.lineWidth = width < 140 ? 2 : 3;
+  const bars = Math.floor((width - 16) / (width < 140 ? 4 : 6));
+  pen.beginPath();
+  for (let i = 0; i < bars; i++) {
+    const t = (i + .5) / bars;
+    let amplitude = .17 + .5 * Math.sin(16*t)**2 + .24 * Math.cos(46*t)**2;
+    if (active) {
+      amplitude = 0;
+      for (let j = Math.floor(i*samples.length/bars); j < (i+1)*samples.length/bars; j++) {
+        amplitude = Math.max(amplitude, Math.abs(samples[j]-128)/128);
+      }
+    }
+    const size = 1 + Math.min(1, amplitude * (active ? 2 : 1)) * Math.sin(Math.PI*t) * height * .39;
+    const x = 8 + t*(width-16);
+    pen.moveTo(x, height/2 - size);
+    pen.lineTo(x, height/2 + size);
+  }
+  pen.stroke();
+  if (active) frame = requestAnimationFrame(drawWave);
+}
+applyTheme(root.dataset.theme);
+new ResizeObserver(drawWave).observe(wave);
+reducedMotion.addEventListener("change", drawWave);
+
 function clearTopicHint() {
   if (!$("topic").value.trim()) return;
   $("topic").removeAttribute("aria-invalid");
@@ -102,6 +201,8 @@ function recordTurn({host, text}) {
   if (follow) log.scrollTop = log.scrollHeight;
 }
 function halo(host) {
+  liveHost = host;
+  drawWave();
   for (const id of ["A", "B"]) $(id).classList.toggle("talking", id === host);
 }
 function finish(label, message, error = false) {
@@ -374,6 +475,7 @@ form.onsubmit = event => {
     return;
   }
   clearTopicHint();
+  enableMeters();
   session = {controller:new AbortController(), topic:$("topic").value.trim(), history:[],
     presets:{preset_a:$("presetA").value || null, preset_b:$("presetB").value || null},
     index:0, elapsed:0, last:performance.now(), retryAt:0};
@@ -391,6 +493,7 @@ form.onsubmit = event => {
 $("pause").onclick = () => {
   const s = session;
   if (!s) return;
+  if (s.paused) enableMeters();
   s.paused = !s.paused;
   controls();
   if (s.paused) {

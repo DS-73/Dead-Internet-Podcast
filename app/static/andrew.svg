@@ -1,16 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 244">
+<style>
+ :root {
+   --trim:#ffbd56; --shine:#ffe6a5;
+   --shade:#ac5405; --glow:#ffbd56;
+ }
+ @media (prefers-color-scheme:light) {
+   :root { --trim:#df8211; --shade:#8b4300 }
+   #shadow stop:first-child {stop-opacity:.28}
+ }
+ stop, path, rect, circle {transition:stop-color .2s,fill .2s,stroke .2s}
+</style>
 <defs>
  <linearGradient id="shell" x1=".3" x2=".54" y2="1">
   <stop stop-color="#858e9d"/><stop offset=".4" stop-color="#414957"/><stop offset=".77" stop-color="#414957"/><stop offset="1" stop-color="#1a1d26"/>
  </linearGradient>
  <linearGradient id="color" x2=".8" y2="1">
-  <stop stop-color="#c3e0ff"/><stop offset=".32" stop-color="#76aaff"/><stop offset=".74" stop-color="#76aaff"/><stop offset="1" stop-color="#254690"/>
+  <stop stop-color="var(--shine)"/><stop offset=".32" stop-color="var(--trim)"/><stop offset=".74" stop-color="var(--trim)"/><stop offset="1" stop-color="var(--shade)"/>
  </linearGradient>
  <linearGradient id="pad" x2="0" y2="1"><stop stop-color="#51535b"/><stop offset=".38" stop-color="#303037"/><stop offset="1" stop-color="#121317"/></linearGradient>
  <linearGradient id="screen" x1=".3" x2=".7" y2="1"><stop stop-color="#39404b"/><stop offset=".43" stop-color="#151a23"/><stop offset="1" stop-color="#090b10"/></linearGradient>
  <radialGradient id="shadow"><stop stop-opacity=".85"/><stop offset="1" stop-opacity="0"/></radialGradient>
  <filter id="soft" x="-50%" width="200%" y="-100%" height="300%"><feGaussianBlur stdDeviation="5"/></filter>
- <g id="eyes" stroke="#76aaff" fill="none" stroke-linecap="round"><path d="M114 117h19m57 0h19" stroke-width="12"/><path d="M150 143q12 5 21-2" stroke-width="5"/><path d="M113 97l17-3" stroke-width="4"/></g>
+ <g id="eyes" stroke="var(--glow)" fill="none" stroke-linecap="round"><path d="M114 117h19m57 0h19" stroke-width="12"/><path d="M150 143q12 5 21-2" stroke-width="5"/><path d="M113 97l17-3" stroke-width="4"/></g>
 </defs>
 <ellipse fill="url(#shadow)" cx="150" cy="230" rx="112" ry="11"/>
 <g transform="translate(300) scale(-1 1) rotate(1 150 125)">
@@ -28,10 +39,10 @@
  <g fill="#11141c" opacity=".65"><circle cx="157" cy="189" r="2"/><circle cx="165" cy="189" r="2"/><circle cx="173" cy="189" r="2"/></g>
  <rect x="24" y="83" width="45" height="97" rx="21" fill="url(#pad)" stroke="#13141a" stroke-width="2"/>
  <rect x="17" y="89" width="40" height="85" rx="18" fill="url(#color)"/>
- <rect x="19" y="96" width="26" height="69" rx="13" fill="#254690" opacity=".35"/>
- <rect x="24" y="108" width="6" height="43" rx="3" fill="#c3e0ff" opacity=".78"/>
+ <rect x="19" y="96" width="26" height="69" rx="13" fill="var(--shade)" opacity=".35"/>
+ <rect x="24" y="108" width="6" height="43" rx="3" fill="var(--shine)" opacity=".78"/>
  <path d="M44 163q9 36 69 27" fill="none" stroke="#101117" stroke-width="8"/>
  <path d="M44 161q9 36 69 27" fill="none" stroke="#595a61" stroke-width="3"/>
  <rect x="103" y="178" width="39" height="20" rx="10" transform="rotate(-8 122 188)" fill="url(#pad)" stroke="#13151a" stroke-width="2"/>
- <circle cx="131" cy="187" r="3" fill="#76aaff"/>
+ <circle cx="131" cy="187" r="3" fill="var(--trim)"/>
 </g></svg>
