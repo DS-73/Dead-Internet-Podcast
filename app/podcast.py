@@ -128,7 +128,7 @@ class Conversation(BaseModel):
         return self
 
 
-def verify_history(request: Conversation, episode_id: str) -> bool:
+def verify_history(request: Conversation, episode_id: str, *, allow_draft=False) -> bool:
     """Recover the monotonic speech latch from authenticated turn signatures."""
     secret = os.getenv("HISTORY_SIGNING_KEY")
     if not secret:
@@ -136,6 +136,11 @@ def verify_history(request: Conversation, episode_id: str) -> bool:
     fallback = False
     for i, entry in enumerate(request.history):
         args = (secret, request.topic, request.history[:i + 1], request.pair, episode_id)
+        # Only the most recent line may still be in the speech queue.
+        if allow_draft and i == len(request.history) - 1:
+            draft = sign(*args[:-1], episode_id + ":draft")
+            if hmac.compare_digest(entry.signature, draft):
+                continue
         # A prefix can transition to Edge once. Only the server can sign that
         # transition. After it, no unlatched signature is accepted.
         if not fallback and hmac.compare_digest(entry.signature, sign(*args)):

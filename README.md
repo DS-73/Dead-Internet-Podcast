@@ -216,7 +216,19 @@ signs the ID against the visitor, topic and pair, then signs each transcript
 prefix against that ID. Episodes expire after 24 hours. Start a new episode
 after upgrading from an earlier unsigned session format.
 
-The browser prepares one turn ahead and spaces requests seven seconds apart.
+The browser requests a signed draft using `X-Turn-Mode: draft` on `/api/turn`.
+It sends the draft as `turn` to `/api/speech` with the same topic, presets,
+episode ID and finalized prior history. The next writing request can include
+the pending draft as its last line while speech is still processing. Only
+finalized signatures are valid for earlier history and speech requests.
+The server allows each draft to be spoken once. The combined endpoint
+remains the default for the CLI and existing clients.
+
+The browser queues at most one upcoming clip and one additional draft.
+It starts the next draft after the seven-second pacing window, even when the
+current voice is still being synthesized. Speech runs in order so the next
+voice inherits any Gemini fallback. Stop cancels both browser requests, though
+provider work already started can still use quota.
 The server enforces seven seconds between accepted turn starts for each episode.
 Early continuations receive 429 with Retry-After. Concurrent duplicates,
 replayed prefixes and expired sessions receive 409. Failed generation releases

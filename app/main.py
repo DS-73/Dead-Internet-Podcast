@@ -1,13 +1,14 @@
+import hmac
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .episodes import Episode
-from .podcast import Conversation, next_turn, sign_turn, verify_history
+from .podcast import Conversation, SignedTurn, next_turn, sign_turn, verify_history
 from .speech import PodcastSpeech, SpokenTurn, render
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -49,16 +50,45 @@ class EpisodeTurn(SpokenTurn):
     episode_id: str
 
 
+class Draft(SignedTurn):
+    episode_id: str
+
+
+class SpeechRequest(Conversation):
+    turn: SignedTurn
+
+
 @app.post("/api/turn")
-async def generate_turn(conversation: Conversation, request: Request) -> EpisodeTurn:
+async def generate_turn(conversation: Conversation, request: Request) -> EpisodeTurn | Draft:
+    pipeline = request.headers.get("X-Turn-Mode") == "draft"
     episode = Episode(request, conversation)
-    fallback = verify_history(conversation, episode.token)
+    fallback = verify_history(conversation, episode.token, allow_draft=pipeline)
     await episode.claim()
     try:
         turn = await next_turn(conversation, episode.token, fallback)
     except Exception:
         await episode.claim(undo=True)
         raise
+    if pipeline:
+        turn.signature = sign_turn(conversation, episode.token + ":draft", turn, fallback=False)
+        return Draft(**turn.model_dump(), episode_id=episode.token)
+    return await speak(conversation, episode, turn, fallback)
+
+
+@app.post("/api/speech")
+async def synthesize_turn(conversation: SpeechRequest, request: Request) -> EpisodeTurn:
+    episode = Episode(request, conversation, speech=True)
+    fallback = verify_history(conversation, episode.token)
+    turn = conversation.turn
+    expected = sign_turn(conversation, episode.token + ":draft", turn, fallback=False)
+    if turn.host != "AB"[episode.n % 2] or not hmac.compare_digest(turn.signature, expected):
+        raise HTTPException(400, "This line changed. Please restart the episode.")
+    await episode.claim_speech()
+    turn.signature = sign_turn(conversation, episode.token, turn, fallback)
+    return await speak(conversation, episode, turn, fallback)
+
+
+async def speak(conversation, episode, turn, fallback):
     preset = conversation.personality(turn.host)
     engine = PodcastSpeech(preset.delivery if preset else None)
     engine.fallback_active = fallback

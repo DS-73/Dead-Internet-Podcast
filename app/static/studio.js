@@ -12,10 +12,17 @@ for (const eq of document.querySelectorAll(".eq")) {
     bar.style.setProperty("--delay", -height / 70 + "s");
   }
 }
+function clearTopicHint() {
+  if (!$("topic").value.trim()) return;
+  $("topic").removeAttribute("aria-invalid");
+  $("topicHint").textContent = "";
+}
+$("topic").addEventListener("input", clearTopicHint);
 $("topics").onclick = event => {
   const chip = event.target.closest("button");
   if (!chip || session) return;
   $("topic").value = chip.textContent;
+  clearTopicHint();
   $("topic").focus();
 };
 
@@ -117,6 +124,16 @@ function finish(label, message, error = false) {
 }
 function waiting(s) {
   if (s.paused || s.current) return;
+  if (s.speaking) {
+    if ($("status").textContent !== "Synthesizing") {
+      status("Synthesizing", "busy");
+      document.documentElement.style.removeProperty("--active");
+      $("speaker").textContent = s.index % 2 ? "Andrew" : "Ava";
+      $("caption").className = "";
+      $("caption").textContent = "Preparing audio…";
+    }
+    return;
+  }
   const seconds = Math.ceil((s.retryAt - performance.now()) / 1000);
   const pace = Math.ceil((s.nextStart - performance.now()) / 1000);
   const label = seconds > 0 ? "Retry in " + seconds + "s" : s.index ? "Waiting" : "Loading";
@@ -143,8 +160,14 @@ function delay(s, ms) {
     signal.addEventListener("abort", done, {once:true});
   });
 }
-async function prepare(s) {
-  const body = JSON.stringify({topic:s.topic, history:s.history, episode_id:s.episode, ...s.presets});
+function context(s, history) {
+  return {topic:s.topic, history, episode_id:s.episode, ...s.presets};
+}
+
+// At most one pending script and one upcoming audio clip. Snapshot the
+// prefix before awaiting pacing, since playback can advance in the meantime.
+async function prepare(s, history = []) {
+  const body = JSON.stringify(context(s, history));
   if (s.nextStart > performance.now()) await delay(s, s.nextStart - performance.now());
   let budget = 180, retries = 0, rewrite = false;
   try {
@@ -152,7 +175,7 @@ async function prepare(s) {
       s.nextStart = performance.now() + 7000;
       s.fetching = true;
       const response = await fetch("/api/turn", {
-        method:"POST", headers:{"Content-Type":"application/json"}, body,
+        method:"POST", headers:{"Content-Type":"application/json", "X-Turn-Mode":"draft"}, body,
         signal:s.controller.signal
       });
       const data = await response.json().catch(() => null);
@@ -173,12 +196,13 @@ async function prepare(s) {
         continue;
       }
       if (!response.ok || !data?.signature || !data.episode_id || !data.text ||
-          data.host !== "AB"[s.history.length % 2]) {
+          data.host !== "AB"[history.length % 2] || (s.episode && data.episode_id !== s.episode)) {
         s.limit = response.headers.has("X-Episode-Limit");
         s.error = typeof data?.detail === "string" ? data.detail : "Couldn’t prepare the conversation. Please try again.";
       } else {
         s.episode = data.episode_id;
-        s.next = data;
+        s.draft = {host:data.host, text:data.text, signature:data.signature};
+        queueSpeech(s);
       }
       advance(s);
       return;
@@ -190,9 +214,39 @@ async function prepare(s) {
     }
   }
 }
+// Finalize speech in order: the previous audio result carries the signed
+// Gemini fallback decision. The next writer can work from the draft already.
+async function queueSpeech(s) {
+  if (session !== s || s.paused || !s.draft || s.speaking || s.next || s.speechError) return;
+  const turn = s.draft;
+  s.draft = null;
+  s.speaking = true;
+  const body = JSON.stringify({...context(s, s.history), turn});
+  if (s.history.length + 1 < 10) prepare(s, [...s.history, turn]);
+  try {
+    const response = await fetch("/api/speech", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body,
+      signal:s.controller.signal
+    });
+    const data = await response.json();
+    if (session !== s) return;
+    if (!response.ok || !data?.signature || data.episode_id !== s.episode ||
+        data.host !== turn.host || data.text !== turn.text) {
+      s.speechError = typeof data?.detail === "string" ? data.detail : "Couldn’t prepare audio. Please restart.";
+    } else {
+      s.next = data;
+    }
+  } catch {
+    if (session !== s) return;
+    s.speechError = "Connection lost while preparing audio. Please restart.";
+  }
+  s.speaking = false;
+  advance(s);
+}
 function advance(s) {
   if (s.current || s.paused || s !== session) return;
-  if (s.error) return finish(s.limit ? "Daily limit" : "Error", s.error, true);
+  if (s.speechError) return finish("Error", s.speechError, true);
+  if (!s.next && !s.speaking && s.error) return finish(s.limit ? "Daily limit" : "Error", s.error, true);
   if (s.index === 10) return finish("Complete");
   if (!s.next) return waiting(s);
   const turn = s.current = s.next;
@@ -215,7 +269,7 @@ function advance(s) {
     audio.src = "data:" + mime + ";base64," + turn.audio_base64;
     play(s);
   } else textOnly(s);
-  if (s.index < 10) prepare(s);
+  queueSpeech(s);
 }
 function textOnly(s) {
   halo();
@@ -310,7 +364,16 @@ function tick(s) {
 }
 form.onsubmit = event => {
   event.preventDefault();
-  if (session || !$("topic").value.trim()) return;
+  if (session) return;
+  if (!$("topic").value.trim()) {
+    $("topic").value = "";
+    showChoices(false);
+    $("topicHint").textContent = "Give Ava and Andrew a topic, or pick one below.";
+    $("topic").setAttribute("aria-invalid", "true");
+    $("topic").focus();
+    return;
+  }
+  clearTopicHint();
   session = {controller:new AbortController(), topic:$("topic").value.trim(), history:[],
     presets:{preset_a:$("presetA").value || null, preset_b:$("presetB").value || null},
     index:0, elapsed:0, last:performance.now(), retryAt:0};
@@ -334,9 +397,12 @@ $("pause").onclick = () => {
     audio.pause();
     halo();
     status("Paused");
-  } else if (!s.current) advance(s);
-  else if (s.readMs) status("Text only");
-  else play(s);
+  } else {
+    queueSpeech(s);
+    if (!s.current) advance(s);
+    else if (s.readMs) status("Text only");
+    else play(s);
+  }
 };
 $("stop").onclick = () => finish("Stopped", "Press Start to begin a new conversation.");
 window.addEventListener("pagehide", () => { if (session) $("stop").click(); });

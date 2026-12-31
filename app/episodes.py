@@ -18,6 +18,7 @@ PACE = 7
 MAX_TURNS = 10
 _windows = {}
 _sessions = {}
+_speech = {}
 _lock = Lock()
 
 # Hash cardinality counts starts. Removing a failed reservation by ID cannot
@@ -62,7 +63,7 @@ return 1
 def local_claim(keys, nonce, n, undo, limits):
     now = time.monotonic()
     with _lock:
-        for store in (_windows, _sessions):
+        for store in (_windows, _sessions, _speech):
             for key in list(store):
                 if store[key][0] <= now:
                     del store[key]
@@ -110,7 +111,7 @@ def visitor_id(request, secret):
 
 
 class Episode:
-    def __init__(self, request, conversation):
+    def __init__(self, request, conversation, *, speech=False):
         secret = os.getenv("HISTORY_SIGNING_KEY", "").encode()
         if not secret:
             raise HTTPException(503, "The studio is temporarily unavailable.")
@@ -120,7 +121,7 @@ class Episode:
         self.nonce = supplied[:32] if supplied else secrets.token_hex(16)
         message = json.dumps(["episode", self.nonce, visitor, conversation.topic, conversation.pair])
         self.token = self.nonce + "." + hmac.digest(secret, message.encode(), "sha256").hex()
-        if bool(self.n) != bool(supplied) or (supplied and not hmac.compare_digest(self.token, supplied)):
+        if bool(self.n or speech) != bool(supplied) or (supplied and not hmac.compare_digest(self.token, supplied)):
             raise HTTPException(400, "This episode has changed. Please start a new one.")
         self.keys = ["podcast:visitor:" + visitor, "podcast:site"]
         try:
@@ -128,6 +129,31 @@ class Episode:
                            int(os.getenv("SITE_EPISODES_PER_DAY", "8"))]
         except ValueError:
             raise HTTPException(503, "The studio is temporarily unavailable.") from None
+
+    async def claim_speech(self):
+        """Consume a signed draft once, even if text generation has advanced."""
+        position = self.n + 1
+        if shared():
+            key = "podcast:episode:" + self.nonce
+            script = """
+            local ttl = redis.call('PTTL', KEYS[1])
+            if ttl <= 0 or tonumber(redis.call('GET', KEYS[1])) < tonumber(ARGV[1]) then return 0 end
+            if redis.call('SET', KEYS[2], 1, 'PX', ttl, 'NX') then return 1 end
+            return 0
+            """
+            async with httpx.AsyncClient() as client:
+                accepted = await redis_command(client, [
+                    "EVAL", script, 2, key, f"{key}:speech:{position}", position,
+                ])
+        else:
+            with _lock:
+                entry = _sessions.get(self.nonce)
+                slot = (self.nonce, position)
+                accepted = entry and entry[0] > time.monotonic() and entry[1] >= position and slot not in _speech
+                if accepted:
+                    _speech[slot] = (entry[0],)
+        if accepted != 1:
+            raise HTTPException(409, "This speech request has already been used or expired.")
 
     async def claim(self, undo=False):
         if shared():

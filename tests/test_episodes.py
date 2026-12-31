@@ -124,3 +124,55 @@ class EpisodeTests(unittest.TestCase):
             self.assertEqual(self.start().status_code, 200)
             self.assertEqual(gemini.await_count, 2)
             self.assertIn("host=B provider=edge tts_fallback_active=true", " ".join(logs.output))
+
+    def test_pipeline(self):
+        header = {"X-Turn-Mode": "draft"}
+        base = {"topic": "Rain"}
+        history = []
+        def draft(prefix):
+            response = self.client.post("/api/turn", headers=header, json={**base, "history": prefix})
+            self.assertEqual(response.status_code, 200, response.text)
+            data = response.json()
+            base["episode_id"] = data.pop("episode_id")
+            return {key: data[key] for key in ("host", "text", "signature")}
+
+        turn = draft([])
+        fast = self.client.post("/api/turn", headers=header, json={**base, "history": [turn]})
+        self.assertEqual(fast.status_code, 429)
+        self.assertEqual(fast.headers["Retry-After"], "7")
+        for n in range(10):
+            body = {**base, "history": history, "turn": turn}
+            if n == 0:
+                altered = {**turn, "text": "New content. Try this."}
+                self.assertEqual(self.client.post("/api/speech", json={**body, "turn": altered}).status_code, 400)
+            if n < 9:
+                self.clock.return_value += 7
+                upcoming = draft([*history, turn])
+                out_of_order = {**base, "history": [*history, turn], "turn": upcoming}
+                self.assertEqual(self.client.post("/api/speech", json=out_of_order).status_code, 400)
+            result = self.client.post("/api/speech", json=body)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertNotEqual(result.json()["signature"], turn["signature"])
+            self.assertEqual(self.client.post("/api/speech", json=body).status_code, 409)
+            history.append(result.json())
+            turn = upcoming
+        self.assertEqual(self.complete.await_count, 20)
+        self.assertEqual(self.client.post("/api/turn", headers=header,
+                                          json={**base, "history": history}).status_code, 422)
+
+    def test_pipeline_latches_during_lookahead(self):
+        os.environ["TTS_PROVIDER"] = "gemini"
+        header = {"X-Turn-Mode": "draft"}
+        base = {"topic": "Rain"}
+        first = self.client.post("/api/turn", headers=header, json=base).json()
+        base["episode_id"] = first.pop("episode_id")
+        self.clock.return_value += 7
+        second = self.client.post("/api/turn", headers=header, json={**base, "history": [first]}).json()
+        second.pop("episode_id")
+        with patch("app.speech.GeminiSpeech.synthesize", side_effect=TimeoutError()) as gemini, \
+                patch("app.speech.EdgeSpeech.synthesize", return_value=(b"mp3", [])) as edge:
+            a = self.client.post("/api/speech", json={**base, "turn": first})
+            b = self.client.post("/api/speech", json={**base, "history": [a.json()], "turn": second})
+            self.assertEqual(b.status_code, 200, b.text)
+            gemini.assert_awaited_once()
+            self.assertEqual(edge.await_count, 2)
