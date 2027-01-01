@@ -1,12 +1,14 @@
 # Dead Internet Podcast
 
-**[Open the live studio](https://dead-internet-podcast.vercel.app/studio)** · [Technical documentation](docs/README.md) · [Run locally](#run-locally) · [Configuration](#configuration) · [Testing](#testing) · [Deploy to Vercel](#deploy-to-vercel)
+**[Open the live studio](https://dead-internet-podcast.vercel.app/studio)** · [Watch the demo](https://www.youtube.com/watch?v=Kydz5KX0Kpk) · [Technical documentation](docs/README.md) · [Run locally](#run-locally) · [Configuration](#configuration) · [Testing](#testing) · [Deploy to Vercel](#deploy-to-vercel)
 
 Give Ava and Andrew a topic and listen as they turn it into a ten-turn podcast. Try **The weirdest accidental inventions** to hear Ava tell the story and Andrew question it. The hosts take five turns each and wrap up in the final two.
 
 The studio runs in your browser. Python and FastAPI handle generation, moderation, and speech on the server. The frontend uses plain HTML, CSS, JavaScript, and SVG. You don't need Node.js, a build step, or a local AI model.
 
 ## Try an episode
+
+Watch the [demo video](https://www.youtube.com/watch?v=Kydz5KX0Kpk) or try it yourself:
 
 1. Open [dead-internet-podcast.vercel.app/studio](https://dead-internet-podcast.vercel.app/studio). The hosted demo needs no setup or personal API keys.
 2. Type a family-friendly topic of up to 300 characters or pick a suggestion.
